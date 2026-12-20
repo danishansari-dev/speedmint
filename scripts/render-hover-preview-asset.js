@@ -853,19 +853,21 @@ if (renderResult.status !== 0 || !fs.existsSync(outStorePng)) {
 }
 
 fs.mkdirSync(path.dirname(outWebPng), { recursive: true });
-fs.copyFileSync(outStorePng, outWebPng);
 
 const pyScript = `
 from PIL import Image
-im = Image.open(r"${outWebPng}")
-im.save(r"${outWebWebp}", "WEBP", quality=88, method=6)
-print("Saved WebP:", im.size)
+im = Image.open(r"${outStorePng}").convert("RGB")
+im.save(r"${outStorePng}", "PNG", optimize=True, compress_level=9)
+im.save(r"${outWebPng}", "PNG", optimize=True, compress_level=9)
+im.save(r"${outWebWebp}", "WEBP", quality=82, method=6)
+print("Optimized PNG/WebP:", im.size)
 `;
 const pyResult = spawnSync("python", ["-c", pyScript], { encoding: "utf8" });
 if (pyResult.status === 0) {
   console.log(pyResult.stdout.trim());
 } else {
-  console.warn("Pillow WebP conversion skipped:", pyResult.stderr || pyResult.stdout);
+  fs.copyFileSync(outStorePng, outWebPng);
+  console.warn("Pillow optimization skipped:", pyResult.stderr || pyResult.stdout);
 }
 
 fs.rmSync(tempDir, { recursive: true, force: true });
