@@ -14,6 +14,10 @@ const DEFAULT_SHORTCUTS = {
   boost: { label: "X (hold)", code: "KeyX", hold: true },
   widgetToggle: { label: "Shift + S", code: "KeyS", shift: true },
   overlayToggle: { label: "Shift + H", code: "KeyH", shift: true },
+  toggleLastSpeed: { label: "", code: "" },
+  seekBack: { label: "", code: "" },
+  seekForward: { label: "", code: "" },
+  abLoop: { label: "", code: "" },
   preset1: { label: "", code: "" },
   preset2: { label: "", code: "" },
   preset3: { label: "", code: "" },
@@ -26,6 +30,12 @@ const DEFAULT_STORAGE = {
   "youtubeSpeedController.enabled": true,
   "youtubeSpeedController.keyboardEnabled": true,
   "youtubeSpeedController.boostEnabled": true,
+  "youtubeSpeedController.boostRate": 2,
+  "youtubeSpeedController.boostToggleMode": false,
+  "youtubeSpeedController.speedStep": 0.25,
+  "youtubeSpeedController.audioEnabled": false,
+  "youtubeSpeedController.preservesPitch": true,
+  "youtubeSpeedController.showToolbarBadge": true,
   "youtubeSpeedController.rememberGlobally": true,
   "youtubeSpeedController.rememberPerSite": true,
   "youtubeSpeedController.rememberPerChannel": false,
@@ -45,9 +55,6 @@ const DEFAULT_STORAGE = {
   "youtubeSpeedController.toastHidden": false,
   "youtubeSpeedController.reviewPromptDismissed": false
 };
-
-let broadcastTimer = 0;
-let pendingChangedKeys = new Set();
 
 /**
  * Seeds fallback default settings to chrome.storage.local and migrates legacy shortcuts.
@@ -133,49 +140,49 @@ const seedDefaults = () => {
   });
 };
 
-const broadcastSettingsChanged = () => {
-  const keys = [...pendingChangedKeys];
+/**
+ * Updates the extension toolbar badge for a specific tab to show the active speed.
+ *
+ * Why this exists:
+ * Gives users instant at-a-glance speed feedback even when the floating widget is hidden.
+ * Calling chrome.action.setBadgeText per tabId requires no extra "tabs" permission.
+ *
+ * @param {number|undefined} tabId - Target tab identifier from sender.tab.id.
+ * @param {string} text - Short badge label (e.g. "1.5x" or "" to clear).
+ */
+const updateToolbarBadge = (tabId, text) => {
+  if (!tabId || typeof chrome === "undefined" || !chrome.action?.setBadgeText) {
+    return;
+  }
 
-  pendingChangedKeys = new Set();
-  broadcastTimer = 0;
-
-  chrome.tabs.query({}, (tabs) => {
-    if (chrome.runtime.lastError) {
-      return;
-    }
-
-    for (const tab of tabs) {
-      if (!tab.id) {
-        continue;
-      }
-
-      chrome.tabs.sendMessage(tab.id, {
-        type: "YSC_STORAGE_CHANGED",
-        keys
-      }, () => {
-        chrome.runtime.lastError;
-      });
-    }
+  const label = String(text || "").slice(0, 4);
+  chrome.action.setBadgeText({ tabId, text: label }, () => {
+    void chrome.runtime?.lastError;
   });
+
+  if (label && chrome.action.setBadgeBackgroundColor) {
+    chrome.action.setBadgeBackgroundColor({ tabId, color: "#ff315a" }, () => {
+      void chrome.runtime?.lastError;
+    });
+  }
 };
 
 chrome.runtime.onInstalled.addListener(seedDefaults);
 chrome.runtime.onStartup.addListener(seedDefaults);
 
-chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName !== "local") {
-    return;
-  }
-
-  for (const key of Object.keys(changes)) {
-    if (key.startsWith(STORAGE_PREFIX)) {
-      pendingChangedKeys.add(key);
+// Why we no longer relay storage changes via chrome.tabs.query:
+// Content scripts listen to chrome.storage.onChanged directly, which eliminates the
+// broad "tabs" permission from the manifest and reduces Chrome Web Store warnings.
+if (chrome.runtime?.onMessage?.addListener) {
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message?.type === "YSC_UPDATE_BADGE") {
+      updateToolbarBadge(sender?.tab?.id, message.text);
+      if (sendResponse) {
+        sendResponse({ ok: true });
+      }
+      return false;
     }
-  }
 
-  if (!pendingChangedKeys.size || broadcastTimer) {
-    return;
-  }
-
-  broadcastTimer = setTimeout(broadcastSettingsChanged, 150);
-});
+    return false;
+  });
+}
