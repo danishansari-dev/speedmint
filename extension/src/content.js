@@ -19,6 +19,22 @@
   const STORAGE_KEYS = globalThis.YSC_STORAGE_KEYS || {};
   const DEFAULT_SHORTCUTS = globalThis.YSC_DEFAULT_SHORTCUTS || {};
   const PRESET_ACTION_RATES = globalThis.YSC_PRESET_ACTION_RATES || {};
+  const ALLOWED_STEPS = globalThis.YSC_ALLOWED_STEPS || [0.05, 0.1, 0.25, 0.5];
+  const hostMatches = globalThis.YSC_HOST_MATCHES || ((host, pattern) => {
+    const h = String(host || "").trim().toLowerCase();
+    const p = String(pattern || "").trim().toLowerCase().replace(/^\*\./, "");
+    return Boolean(h && p && (h === p || h.endsWith(`.${p}`)));
+  });
+  const findMatchingPolicyKey = globalThis.YSC_FIND_MATCHING_POLICY_KEY || ((host, map) => {
+    if (!map || typeof map !== "object") return null;
+    const h = String(host || "").trim().toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(map, h)) return h;
+    let best = null;
+    for (const k of Object.keys(map)) {
+      if (hostMatches(h, k) && (!best || k.length > best.length)) best = k;
+    }
+    return best;
+  });
 
   if (!globalThis.YSC_DEFAULT_SHORTCUTS || !globalThis.YSC_PRESET_ACTION_RATES) {
     console.error("[SpeedMint] Shared constants failed to load.");
@@ -242,44 +258,61 @@
   };
 
   /**
+   * Resolves the active speed increment from runtime settings.
+   *
+   * @param {number} [explicitStep] - Optional explicit step override.
+   * @returns {number} Validated step increment (0.05, 0.1, 0.25, or 0.5).
+   */
+  const resolveSpeedStep = (explicitStep) => {
+    const candidate = Number(explicitStep ?? globalThis.YSC_SETTINGS?.speedStep ?? SPEED_STEP);
+    return ALLOWED_STEPS.includes(candidate) ? candidate : SPEED_STEP;
+  };
+
+  /**
    * Rounds a rate to the nearest speed step.
-   * 
+   *
    * Why this exists:
-   * Enforces discrete speed steps (e.g. increments of 0.25x) for consistent UI and memory.
-   * 
+   * Enforces discrete speed steps (e.g. 0.1x or 0.25x) for consistent UI and memory.
+   *
    * @danishansari-dev rate - Playback rate to round.
+   * @param {number} [step] - Step increment override.
    * @returns {number} Rounded speed rate.
    */
-  const roundToStep = (rate) => Number((Math.round(rate / SPEED_STEP) * SPEED_STEP).toFixed(2));
+  const roundToStep = (rate, step) => {
+    const activeStep = resolveSpeedStep(step);
+    return Number((Math.round(rate / activeStep) * activeStep).toFixed(2));
+  };
 
   /**
    * Clamps and normalizes a playback speed.
-   * 
+   *
    * Why this exists:
    * Prevents site playback speeds from exceeding range bounds (0.25x to 10x).
-   * 
+   *
    * @danishansari-dev rate - Value to clamp.
+   * @param {number} [step] - Step increment override.
    * @returns {number} Clamped playback rate.
    */
-  const normalizePlaybackRate = (rate) => {
+  const normalizePlaybackRate = (rate, step) => {
     const parsed = Number(rate);
     if (!Number.isFinite(parsed)) {
       return 1;
     }
-    return Math.min(MAX_PLAYBACK_RATE, Math.max(MIN_PLAYBACK_RATE, roundToStep(parsed)));
+    return Math.min(MAX_PLAYBACK_RATE, Math.max(MIN_PLAYBACK_RATE, roundToStep(parsed, step)));
   };
 
   /**
    * Formats playback speed into user friendly text.
-   * 
+   *
    * Why this exists:
    * Removes trailing fractional zeroes for neat overlays (e.g., 2.0 -> "2x").
-   * 
+   *
    * @danishansari-dev rate - Playback rate value.
+   * @param {number} [step] - Step increment override.
    * @returns {string} UI formatted speed string.
    */
-  const formatRate = (rate) => {
-    const normalized = normalizePlaybackRate(rate);
+  const formatRate = (rate, step) => {
+    const normalized = normalizePlaybackRate(rate, step);
     return `${String(Number(normalized.toFixed(2)))}x`;
   };
 
@@ -326,6 +359,12 @@
       this.toastHidden = false;
       this.keyboardEnabled = true;
       this.boostEnabled = true;
+      this.boostRate = BOOST_RATE;
+      this.boostToggleMode = false;
+      this.speedStep = SPEED_STEP;
+      this.audioEnabled = false;
+      this.preservesPitch = true;
+      this.showToolbarBadge = true;
       this.rememberPerChannel = false;
       this.rememberGlobally = true;
       this.rememberPerSite = true;
@@ -392,16 +431,24 @@
      * @returns {object} Validated shortcut mapping.
      */
     normalizeShortcut(shortcut, fallback) {
+      // Why this exists:
+      // Users must be able to deliberately unbind/clear a shortcut by saving code: "".
+      // Only fall back to defaults when the stored shortcut entry itself is missing.
+      const hasExplicitShortcut = shortcut && typeof shortcut === "object" && !Array.isArray(shortcut);
+      const source = hasExplicitShortcut ? shortcut : {};
+      const hasCode = Object.prototype.hasOwnProperty.call(source, "code");
+      const hasLabel = Object.prototype.hasOwnProperty.call(source, "label");
+
       return {
         ...fallback,
-        ...asPlainObject(shortcut),
-        label: String(shortcut?.label || fallback.label),
-        code: String(shortcut?.code || fallback.code),
-        shift: Boolean(shortcut?.shift ?? fallback.shift),
-        ctrl: Boolean(shortcut?.ctrl ?? fallback.ctrl),
-        alt: Boolean(shortcut?.alt ?? fallback.alt),
-        meta: Boolean(shortcut?.meta ?? fallback.meta),
-        hold: Boolean(shortcut?.hold ?? fallback.hold)
+        ...source,
+        label: hasLabel ? String(source.label ?? "") : String(fallback.label),
+        code: hasCode ? String(source.code ?? "") : String(fallback.code),
+        shift: Boolean(source.shift ?? fallback.shift),
+        ctrl: Boolean(source.ctrl ?? fallback.ctrl),
+        alt: Boolean(source.alt ?? fallback.alt),
+        meta: Boolean(source.meta ?? fallback.meta),
+        hold: Boolean(source.hold ?? fallback.hold)
       };
     }
 
@@ -518,6 +565,12 @@
               toastHidden: result[STORAGE_KEYS.toastHidden] === true || result[STORAGE_KEYS.toastHidden] === "true",
               keyboardEnabled: result[STORAGE_KEYS.keyboardEnabled] !== false,
               boostEnabled: result[STORAGE_KEYS.boostEnabled] !== false,
+              boostRate: normalizePlaybackRate(result[STORAGE_KEYS.boostRate] ?? BOOST_RATE),
+              boostToggleMode: result[STORAGE_KEYS.boostToggleMode] === true,
+              speedStep: resolveSpeedStep(result[STORAGE_KEYS.speedStep]),
+              audioEnabled: result[STORAGE_KEYS.audioEnabled] === true,
+              preservesPitch: result[STORAGE_KEYS.preservesPitch] !== false,
+              showToolbarBadge: result[STORAGE_KEYS.showToolbarBadge] !== false,
               rememberPerChannel: result[STORAGE_KEYS.rememberPerChannel] === true,
               rememberGlobally: result[STORAGE_KEYS.rememberGlobally] !== false,
               rememberPerSite: result[STORAGE_KEYS.rememberPerSite] !== false,
@@ -565,6 +618,12 @@
         toastHidden: false,
         keyboardEnabled: true,
         boostEnabled: true,
+        boostRate: BOOST_RATE,
+        boostToggleMode: false,
+        speedStep: SPEED_STEP,
+        audioEnabled: false,
+        preservesPitch: true,
+        showToolbarBadge: true,
         rememberPerChannel: false,
         rememberGlobally: true,
         rememberPerSite: true,
@@ -624,6 +683,30 @@
         case "boostEnabled":
           this.boostEnabled = Boolean(value);
           this.saveSetting(STORAGE_KEYS.boostEnabled, this.boostEnabled);
+          break;
+        case "boostRate":
+          this.boostRate = normalizePlaybackRate(value);
+          this.saveSetting(STORAGE_KEYS.boostRate, this.boostRate);
+          break;
+        case "boostToggleMode":
+          this.boostToggleMode = Boolean(value);
+          this.saveSetting(STORAGE_KEYS.boostToggleMode, this.boostToggleMode);
+          break;
+        case "speedStep":
+          this.speedStep = resolveSpeedStep(value);
+          this.saveSetting(STORAGE_KEYS.speedStep, this.speedStep);
+          break;
+        case "audioEnabled":
+          this.audioEnabled = Boolean(value);
+          this.saveSetting(STORAGE_KEYS.audioEnabled, this.audioEnabled);
+          break;
+        case "preservesPitch":
+          this.preservesPitch = Boolean(value);
+          this.saveSetting(STORAGE_KEYS.preservesPitch, this.preservesPitch);
+          break;
+        case "showToolbarBadge":
+          this.showToolbarBadge = Boolean(value);
+          this.saveSetting(STORAGE_KEYS.showToolbarBadge, this.showToolbarBadge);
           break;
         case "rememberPerChannel":
           this.rememberPerChannel = Boolean(value);
@@ -690,18 +773,22 @@
      * @danishansari-dev rate - Normalized rate.
      * @danishansari-dev channelKey - Channel ID string if on YouTube watch.
      */
-    savePreferredRate(rate, channelKey) {
+    savePreferredRate(rate, channelKey, options = {}) {
+      // Why this exists:
+      // Adjusting a YouTube home/feed hover preview should never overwrite the user's
+      // preferred watch-page speed for all of YouTube or globally.
+      if (options.isYouTubePreview) {
+        return;
+      }
+
       window.clearTimeout(this.saveTimer);
       this.saveTimer = window.setTimeout(() => {
-        const normalizedRate = normalizePlaybackRate(rate);
+        const normalizedRate = normalizePlaybackRate(rate, this.speedStep);
         const nextStorage = {};
         const host = normalizeHost(getHostname());
+        const savedChannelRule = Boolean(this.rememberPerChannel && isYouTubeHost() && channelKey);
 
-        if (this.rememberGlobally) {
-          nextStorage[STORAGE_KEYS.rate] = normalizedRate;
-        }
-
-        if (this.rememberPerChannel && isYouTubeHost() && channelKey) {
+        if (savedChannelRule) {
           this.channelRates = {
             ...this.channelRates,
             [channelKey]: normalizedRate
@@ -709,11 +796,16 @@
           nextStorage[STORAGE_KEYS.channelRates] = this.channelRates;
         }
 
-        if (this.rememberPerSite && host) {
-          const policy = asPlainObject(this.sitePolicies[host]);
+        if (this.rememberGlobally && !savedChannelRule) {
+          nextStorage[STORAGE_KEYS.rate] = normalizedRate;
+        }
+
+        if (this.rememberPerSite && host && !savedChannelRule) {
+          const policyKey = findMatchingPolicyKey(host, this.sitePolicies) || host;
+          const policy = asPlainObject(this.sitePolicies[policyKey]);
           this.sitePolicies = {
             ...this.sitePolicies,
-            [host]: {
+            [policyKey]: {
               ...policy,
               preferredRate: normalizedRate
             }
@@ -733,18 +825,20 @@
     }
 
     /**
-     * Resolves policy rules based on domain configurations.
-     * 
+     * Resolves policy rules based on domain configurations using subdomain/wildcard matching.
+     *
      * @danishansari-dev - None
      * @returns {object} Current site policy.
      */
     getSitePolicy() {
-      return this.sitePolicies[normalizeHost(getHostname())] || {};
+      const host = normalizeHost(getHostname());
+      const matchingKey = findMatchingPolicyKey(host, this.sitePolicies);
+      return matchingKey ? (this.sitePolicies[matchingKey] || {}) : {};
     }
 
     /**
-     * Checks if current domain is on block/access bounds.
-     * 
+     * Checks if current domain is on block/access bounds (supports subdomains and *.wildcards).
+     *
      * @danishansari-dev - None
      * @returns {boolean} True if script passes gating.
      */
@@ -753,10 +847,10 @@
       const list = this.siteAccessList.map(normalizeHost).filter(Boolean);
 
       if (this.siteAccessMode === "whitelist") {
-        return list.includes(host);
+        return list.some((pattern) => hostMatches(host, pattern));
       }
       if (this.siteAccessMode === "blacklist") {
-        return !list.includes(host);
+        return !list.some((pattern) => hostMatches(host, pattern));
       }
       return true;
     }
@@ -794,10 +888,10 @@
       const host = normalizeHost(getHostname());
       const list = this.siteAccessList.map(normalizeHost).filter(Boolean);
 
-      if (this.siteAccessMode === "whitelist" && !list.includes(host)) {
+      if (this.siteAccessMode === "whitelist" && !list.some((pattern) => hostMatches(host, pattern))) {
         return "whitelist";
       }
-      if (this.siteAccessMode === "blacklist" && list.includes(host)) {
+      if (this.siteAccessMode === "blacklist" && list.some((pattern) => hostMatches(host, pattern))) {
         return "blacklist";
       }
       if (this.getSitePolicy().disabled) {
@@ -849,24 +943,62 @@
      * @danishansari-dev channelKey - Channel key string.
      * @returns {number} Preferred playback speed.
      */
+    /**
+     * Calculates preferred playback rate using strict specificity precedence:
+     * YouTube channel rule -> site rule -> global memory -> startup default.
+     *
+     * @danishansari-dev channelKey - Channel key string.
+     * @returns {number} Preferred playback speed.
+     */
     getPreferredRateForVideo(channelKey) {
       const host = normalizeHost(getHostname());
-      const siteRate = this.rememberPerSite && host ? this.sitePolicies[host]?.preferredRate : null;
-
-      if (this.rememberPerSite && Number.isFinite(siteRate)) {
-        return normalizePlaybackRate(siteRate);
+      const channelRate = channelKey ? this.channelRates[channelKey] : null;
+      if (this.rememberPerChannel && isYouTubeHost() && Number.isFinite(Number(channelRate))) {
+        return normalizePlaybackRate(channelRate, this.speedStep);
       }
 
-      const channelRate = channelKey ? this.channelRates[channelKey] : null;
-      if (this.rememberPerChannel && isYouTubeHost() && channelRate) {
-        return normalizePlaybackRate(channelRate);
+      const policyKey = findMatchingPolicyKey(host, this.sitePolicies);
+      const siteRate = this.rememberPerSite && policyKey ? this.sitePolicies[policyKey]?.preferredRate : null;
+      if (this.rememberPerSite && Number.isFinite(siteRate)) {
+        return normalizePlaybackRate(siteRate, this.speedStep);
       }
 
       if (this.rememberGlobally) {
-        return this.rate;
+        return normalizePlaybackRate(this.rate, this.speedStep);
       }
 
-      return this.startupDefaultSpeed;
+      return normalizePlaybackRate(this.startupDefaultSpeed, this.speedStep);
+    }
+
+    /**
+     * Removes a saved YouTube channel speed rule from storage.
+     *
+     * @param {string} channelKey - Channel path or identifier to delete.
+     */
+    deleteChannelRate(channelKey) {
+      if (!channelKey || !Object.prototype.hasOwnProperty.call(this.channelRates, channelKey)) {
+        return;
+      }
+      const next = { ...this.channelRates };
+      delete next[channelKey];
+      this.channelRates = next;
+      this.saveSetting(STORAGE_KEYS.channelRates, this.channelRates);
+    }
+
+    /**
+     * Removes a saved per-site policy rule from storage.
+     *
+     * @param {string} host - Domain key to remove.
+     */
+    deleteSitePolicy(host) {
+      const key = normalizeHost(host);
+      if (!key || !Object.prototype.hasOwnProperty.call(this.sitePolicies, key)) {
+        return;
+      }
+      const next = { ...this.sitePolicies };
+      delete next[key];
+      this.sitePolicies = next;
+      this.saveSetting(STORAGE_KEYS.sitePolicies, this.sitePolicies);
     }
 
     /**
@@ -944,14 +1076,15 @@
      * @danishansari-dev bucket - Target video registry set.
      */
     collectVideos(bucket) {
-      document.querySelectorAll("video").forEach((video) => bucket.add(video));
+      const selector = globalThis.YSC_SETTINGS?.audioEnabled ? "video, audio" : "video";
+      document.querySelectorAll(selector).forEach((media) => bucket.add(media));
 
       for (const shadow of this.activeShadowRoots) {
         if (!shadow.host || !shadow.host.isConnected) {
           this.activeShadowRoots.delete(shadow);
           continue;
         }
-        shadow.querySelectorAll("video").forEach((video) => bucket.add(video));
+        shadow.querySelectorAll(selector).forEach((media) => bucket.add(media));
       }
     }
 
@@ -998,9 +1131,17 @@
      * @returns {boolean} Playback eligibility status.
      */
     isVideoUsable(video) {
-      if (!(video instanceof HTMLVideoElement) || !video.isConnected) {
+      const isAudio = typeof HTMLAudioElement !== "undefined" && video instanceof HTMLAudioElement;
+      const isVideo = video instanceof HTMLVideoElement;
+
+      if ((!isVideo && !(isAudio && globalThis.YSC_SETTINGS?.audioEnabled)) || !video.isConnected) {
         return false;
       }
+
+      if (isAudio) {
+        return Boolean(video.currentSrc || video.src || !video.paused);
+      }
+
       const rect = video.getBoundingClientRect();
       if (rect.width < 32 || rect.height < 32) {
         return false;
@@ -1159,6 +1300,9 @@
       this.activeVideo = null;
       this.isBoosting = false;
       this.boostRestoreRate = null;
+      this.previousRate = null;
+      this.loopStart = null;
+      this.loopEnd = null;
       this.pendingProgrammaticRates = new Set();
       this.pendingProgrammaticTimer = null;
       this.lastCheckedVideo = null;
@@ -1166,6 +1310,7 @@
       // Event listener bindings
       this.boundRateChange = this.handleRateChange.bind(this);
       this.boundEnforcePreferred = this.enforcePreferredRate.bind(this);
+      this.boundTimeUpdate = this.handleTimeUpdate.bind(this);
     }
 
     /**
@@ -1278,15 +1423,60 @@
     }
 
     /**
+     * Applies pitch preservation preferences across standard and vendor-prefixed properties.
+     *
+     * @param {HTMLMediaElement} media - Active video or audio element.
+     */
+    applyPitchPreservation(media) {
+      if (!media) return;
+      const preserve = this.settings.preservesPitch !== false;
+      try {
+        if ("preservesPitch" in media) media.preservesPitch = preserve;
+        if ("mozPreservesPitch" in media) media.mozPreservesPitch = preserve;
+        if ("webkitPreservesPitch" in media) media.webkitPreservesPitch = preserve;
+      } catch {
+        // Ignore browsers/elements rejecting pitch property mutation.
+      }
+    }
+
+    /**
+     * Resolves whether a media element is a YouTube home/feed hover preview.
+     *
+     * @param {HTMLMediaElement|null} media - Target media element.
+     * @returns {boolean} True when the element belongs to an inline hover preview.
+     */
+    isYouTubePreviewElement(media) {
+      if (!media || !isYouTubeHost()) return false;
+      if (media.closest?.(YOUTUBE_PREVIEW_CONTAINER_SELECTOR)) return true;
+      const player = media.closest?.(".html5-video-player");
+      return Boolean(player && !globalThis.YSC_WIDGET?.isYouTubeWatchPlayer?.(player));
+    }
+
+    /**
+     * Computes the effective boost target so holding/toggling boost never slows playback down.
+     *
+     * @param {number} [currentRate] - Optional current playback speed.
+     * @returns {number} Target boost playback rate.
+     */
+    getEffectiveBoostRate(currentRate = this.getCurrentRate()) {
+      const configured = normalizePlaybackRate(this.settings.boostRate ?? BOOST_RATE, this.settings.speedStep);
+      if (currentRate + EPSILON < configured) {
+        return configured;
+      }
+      return normalizePlaybackRate(currentRate + 1, this.settings.speedStep);
+    }
+
+    /**
      * Core wrapper setting video element speed rates.
-     * 
-     * @danishansari-dev video - HTMLVideoElement source.
+     *
+     * @danishansari-dev video - HTMLVideoElement or HTMLAudioElement source.
      * @danishansari-dev rate - Playback rate.
      * @returns {boolean} Success status.
      */
     setVideoRate(video, rate) {
       this.markProgrammaticRate(rate);
       try {
+        this.applyPitchPreservation(video);
         video.playbackRate = rate;
         return true;
       } catch {
@@ -1294,6 +1484,104 @@
         this.pendingProgrammaticRates.delete(key);
         return false;
       }
+    }
+
+    /**
+     * Enforces active A-B loop segment boundaries during playback.
+     */
+    handleTimeUpdate() {
+      const video = this.activeVideo;
+      if (!video || this.loopStart === null || this.loopEnd === null) {
+        return;
+      }
+      if (video.currentTime >= this.loopEnd) {
+        try {
+          video.currentTime = this.loopStart;
+        } catch {
+          // Ignore seek errors on live or DRM-restricted streams.
+        }
+      }
+    }
+
+    /**
+     * Cycles A-B loop state: set A -> set B & enable loop -> clear loop.
+     *
+     * @returns {{state: string, start: number|null, end: number|null}} Updated loop descriptor.
+     */
+    toggleABLoop() {
+      const video = this.getVideo();
+      if (!video || !Number.isFinite(video.currentTime)) {
+        return { state: "off", start: null, end: null };
+      }
+
+      if (this.loopStart === null) {
+        this.loopStart = video.currentTime;
+        this.loopEnd = null;
+        globalThis.YSC_TOAST?.showToast({ label: "Loop A", value: `${video.currentTime.toFixed(1)}s`, force: true });
+        return { state: "a", start: this.loopStart, end: null };
+      }
+
+      if (this.loopEnd === null) {
+        if (video.currentTime <= this.loopStart + 0.25) {
+          this.loopStart = null;
+          this.loopEnd = null;
+          globalThis.YSC_TOAST?.showToast({ label: "A-B Loop", value: "Off", force: true });
+          return { state: "off", start: null, end: null };
+        }
+        this.loopEnd = video.currentTime;
+        globalThis.YSC_TOAST?.showToast({
+          label: "Loop A-B",
+          value: `${this.loopStart.toFixed(1)}-${this.loopEnd.toFixed(1)}s`,
+          force: true
+        });
+        return { state: "active", start: this.loopStart, end: this.loopEnd };
+      }
+
+      this.loopStart = null;
+      this.loopEnd = null;
+      globalThis.YSC_TOAST?.showToast({ label: "A-B Loop", value: "Off", force: true });
+      return { state: "off", start: null, end: null };
+    }
+
+    /**
+     * Seeks the active video/audio element forward or backward by deltaSeconds.
+     *
+     * @param {number} deltaSeconds - Relative seek offset in seconds.
+     * @returns {boolean} True when seek succeeded.
+     */
+    seekBy(deltaSeconds) {
+      const video = this.getVideo();
+      if (!video || !Number.isFinite(video.currentTime)) {
+        return false;
+      }
+
+      const hasDuration = Number.isFinite(video.duration) && video.duration > 0;
+      const target = hasDuration
+        ? Math.min(video.duration, Math.max(0, video.currentTime + deltaSeconds))
+        : Math.max(0, video.currentTime + deltaSeconds);
+
+      try {
+        video.currentTime = target;
+      } catch {
+        return false;
+      }
+
+      const sign = deltaSeconds > 0 ? "+" : "";
+      globalThis.YSC_TOAST?.showToast({ label: "Seek", value: `${sign}${deltaSeconds}s` });
+      return true;
+    }
+
+    /**
+     * Toggles between the current speed and the previously used speed (or 1x fallback).
+     *
+     * @returns {boolean} True if playback rate changed.
+     */
+    toggleLastSpeed() {
+      const current = this.getCurrentRate();
+      const target = (this.previousRate !== null && Math.abs(this.previousRate - current) > EPSILON)
+        ? this.previousRate
+        : (Math.abs(current - 1) > EPSILON ? 1 : 2);
+      return this.applyRate(target, { notify: true, notifyAlways: true, label: "Toggle" });
     }
 
     /**
@@ -1355,7 +1643,13 @@
       if (this.settings.getEffectiveNativeMode() === "sync") {
         return;
       }
-      const targetRate = this.isBoosting ? BOOST_RATE : this.settings.getPreferredRateForVideo(this.observer.getChannelKey());
+      const video = this.getVideo();
+      if (this.isYouTubePreviewElement(video)) {
+        return;
+      }
+      const targetRate = this.isBoosting
+        ? this.getEffectiveBoostRate(this.boostRestoreRate ?? this.settings.rate)
+        : this.settings.getPreferredRateForVideo(this.observer.getChannelKey());
       this.applyRate(targetRate, { persist: false });
     }
 
@@ -1379,16 +1673,21 @@
         forceToast = false
       } = options;
 
-      const nextRate = normalizePlaybackRate(rate);
+      const nextRate = normalizePlaybackRate(rate, this.settings.speedStep);
       const video = this.getVideo();
-      const currentRate = normalizePlaybackRate(video?.playbackRate || this.settings.rate);
+      const isYouTubePreview = this.isYouTubePreviewElement(video);
+      const currentRate = normalizePlaybackRate(video?.playbackRate || this.settings.rate, this.settings.speedStep);
       const changed = Math.abs(currentRate - nextRate) > EPSILON;
 
       if (!video && !persist) {
         return false;
       }
 
-      if (persist) {
+      if (changed && !this.isBoosting) {
+        this.previousRate = currentRate;
+      }
+
+      if (persist && !isYouTubePreview) {
         this.settings.rate = nextRate;
       }
 
@@ -1398,8 +1697,8 @@
 
       this.onRateChange(nextRate);
 
-      if (persist) {
-        this.settings.savePreferredRate(nextRate, this.observer.getChannelKey());
+      if (persist && !isYouTubePreview) {
+        this.settings.savePreferredRate(nextRate, this.observer.getChannelKey(), { isYouTubePreview });
       }
 
       if (notify && (changed || notifyAlways)) {
@@ -1428,7 +1727,8 @@
      */
     moveRate(direction, options = {}) {
       const currentRate = this.getCurrentRate();
-      const nextRate = normalizePlaybackRate(currentRate + (direction * SPEED_STEP));
+      const step = resolveSpeedStep(this.settings.speedStep);
+      const nextRate = normalizePlaybackRate(currentRate + (direction * step), step);
       return this.applyRate(nextRate, options);
     }
 
@@ -1444,6 +1744,7 @@
       this.activeVideo.removeEventListener("canplay", this.boundEnforcePreferred);
       this.activeVideo.removeEventListener("play", this.boundEnforcePreferred);
       this.activeVideo.removeEventListener("playing", this.boundEnforcePreferred);
+      this.activeVideo.removeEventListener("timeupdate", this.boundTimeUpdate);
       this.activeVideo = null;
     }
 
@@ -1459,6 +1760,8 @@
       }
 
       this.detachVideoListeners();
+      this.loopStart = null;
+      this.loopEnd = null;
       this.activeVideo = video;
       this.lastCheckedVideo = video;
 
@@ -1467,6 +1770,7 @@
       video.addEventListener("canplay", this.boundEnforcePreferred);
       video.addEventListener("play", this.boundEnforcePreferred);
       video.addEventListener("playing", this.boundEnforcePreferred);
+      video.addEventListener("timeupdate", this.boundTimeUpdate);
 
       this.enforcePreferredRate();
       this.onVideoChange(video);
@@ -2692,8 +2996,9 @@
       this.cachedObstacleKey = "";
       this.lastFloatingLayoutAt = 0;
 
-      if (this.widget.parentElement !== document.body) {
-        document.body.append(this.widget);
+      const targetParent = document.fullscreenElement || document.body;
+      if (this.widget.parentElement !== targetParent) {
+        targetParent.append(this.widget);
       }
       this.applyFloatingPresentation();
     }
@@ -2829,6 +3134,12 @@
 
       this.toastLabelText.textContent = label;
       this.toastValueText.textContent = value;
+      // Why this exists:
+      // Toast light-theme styles in styles.css match [data-ysc-theme="light"]; setting
+      // it dynamically keeps the toast in sync with the popup and floating widget theme.
+      const resolvedTheme = globalThis.YSC_WIDGET?.resolveFloatingTheme?.()
+        || (globalThis.YSC_SETTINGS?.themeMode === "light" ? "light" : "dark");
+      this.toast.dataset.yscTheme = resolvedTheme;
       this.toast.classList.add("ysc-speed-toast-visible");
 
       // Why we calculate and apply the slider width inline:
@@ -2964,7 +3275,7 @@
      * @returns {boolean} Match status.
      */
     shortcutMatches(event, shortcut) {
-      if (!shortcut || event.isComposing) return false;
+      if (!shortcut || !shortcut.code || event.isComposing) return false;
       return event.code === shortcut.code
         && event.shiftKey === Boolean(shortcut.shift)
         && event.ctrlKey === Boolean(shortcut.ctrl)
@@ -3011,9 +3322,11 @@
     startTemporaryBoost() {
       if (this.controller.isBoosting) return;
 
+      const currentRate = this.controller.getCurrentRate();
+      const targetBoostRate = this.controller.getEffectiveBoostRate(currentRate);
       this.controller.isBoosting = true;
-      this.controller.boostRestoreRate = this.controller.getCurrentRate();
-      this.controller.applyRate(BOOST_RATE, {
+      this.controller.boostRestoreRate = currentRate;
+      this.controller.applyRate(targetBoostRate, {
         persist: false,
         notify: true,
         notifyAlways: true,
@@ -3355,7 +3668,39 @@
         if (!this.settings.boostEnabled) return;
         this.consumeEvent(event);
         if (!event.repeat) {
-          this.startTemporaryBoost();
+          if (this.settings.boostToggleMode && this.controller.isBoosting) {
+            this.stopTemporaryBoost();
+          } else {
+            this.startTemporaryBoost();
+          }
+        }
+        return;
+      }
+
+      if (this.shortcutMatches(event, this.settings.shortcuts.toggleLastSpeed)) {
+        this.consumeEvent(event);
+        if (!event.repeat) {
+          this.controller.toggleLastSpeed();
+        }
+        return;
+      }
+
+      if (this.shortcutMatches(event, this.settings.shortcuts.seekBack)) {
+        this.consumeEvent(event);
+        this.controller.seekBy(-5);
+        return;
+      }
+
+      if (this.shortcutMatches(event, this.settings.shortcuts.seekForward)) {
+        this.consumeEvent(event);
+        this.controller.seekBy(10);
+        return;
+      }
+
+      if (this.shortcutMatches(event, this.settings.shortcuts.abLoop)) {
+        this.consumeEvent(event);
+        if (!event.repeat) {
+          this.controller.toggleABLoop();
         }
         return;
       }
@@ -3406,7 +3751,7 @@
      * @danishansari-dev event - KeyboardEvent.
      */
     handleKeyUp(event) {
-      if (!this.controller.isBoosting) return;
+      if (this.settings.boostToggleMode || !this.controller.isBoosting) return;
       if (event.code === this.settings.shortcuts.boost.code) {
         this.consumeEvent(event);
         this.stopTemporaryBoost();
@@ -3482,6 +3827,9 @@
       this.analyticsLastSaveAt = 0;
       this.sessionActiveSeconds = 0;
       this.sessionRateWeightedSeconds = 0;
+      this.pendingUsageSeconds = 0;
+      this.pendingTimeSavedSeconds = 0;
+      this.pendingByDate = {};
       this.analyticsTimer = null;
 
       this.boundVisibilityChange = this.handleVisibilityChange.bind(this);
@@ -3489,8 +3837,83 @@
     }
 
     /**
+     * Merges unsaved local analytics deltas into the latest stored analytics snapshot.
+     *
+     * Why this exists:
+     * Writing the full analytics object from memory causes concurrent tabs to clobber
+     * each other's saved watch time. Merging only per-tab deltas avoids data loss.
+     *
+     * @danishansari-dev - None
+     */
+    saveAnalytics() {
+      const deltaUsage = this.pendingUsageSeconds;
+      const deltaSaved = this.pendingTimeSavedSeconds;
+      const deltaByDate = this.pendingByDate;
+
+      if (deltaUsage <= 0 && deltaSaved <= 0 && !Object.keys(deltaByDate).length) {
+        this.analyticsLastSaveAt = performance.now();
+        return;
+      }
+
+      this.pendingUsageSeconds = 0;
+      this.pendingTimeSavedSeconds = 0;
+      this.pendingByDate = {};
+      this.analyticsLastSaveAt = performance.now();
+
+      const storage = getChromeStorage();
+      if (!storage) {
+        return;
+      }
+
+      try {
+        storage.get([STORAGE_KEYS.analytics], (result) => {
+          if (chrome.runtime?.lastError) {
+            return;
+          }
+
+          const merged = this.settings.normalizeAnalytics(result?.[STORAGE_KEYS.analytics]);
+          merged.dailyUsageSeconds += deltaUsage;
+          merged.timeSavedSeconds += deltaSaved;
+
+          for (const [dateKey, ratesMap] of Object.entries(deltaByDate)) {
+            const existingDate = { ...asPlainObject(merged.speedUsageByDate[dateKey]) };
+            for (const [rateLabel, secs] of Object.entries(ratesMap)) {
+              existingDate[rateLabel] = (existingDate[rateLabel] || 0) + secs;
+              merged.speedUsageSeconds[rateLabel] = (merged.speedUsageSeconds[rateLabel] || 0) + secs;
+            }
+            merged.speedUsageByDate[dateKey] = existingDate;
+          }
+
+          this.settings.analytics = this.settings.normalizeAnalytics(merged);
+          this.settings.saveSetting(STORAGE_KEYS.analytics, this.settings.analytics);
+        });
+      } catch {
+        // Ignore context invalidation errors during extension reload.
+      }
+    }
+
+    /**
+     * Resets all stored and in-memory usage analytics counters.
+     */
+    resetAnalytics() {
+      this.pendingUsageSeconds = 0;
+      this.pendingTimeSavedSeconds = 0;
+      this.pendingByDate = {};
+      this.sessionActiveSeconds = 0;
+      this.sessionRateWeightedSeconds = 0;
+      this.settings.analytics = this.settings.normalizeAnalytics({
+        dailyDate: getTodayKey(),
+        dailyUsageSeconds: 0,
+        timeSavedSeconds: 0,
+        speedUsageSeconds: {},
+        speedUsageByDate: {}
+      });
+      this.settings.saveSetting(STORAGE_KEYS.analytics, this.settings.analytics);
+    }
+
+    /**
      * Sorts speed keys to return the most used rate label.
-     * 
+     *
      * @danishansari-dev - None
      * @returns {string} Most used playback speed representation.
      */
@@ -3500,16 +3923,6 @@
         return formatRate(this.controller.getCurrentRate());
       }
       return entries.sort((a, b) => b[1] - a[1])[0][0];
-    }
-
-    /**
-     * Serializes analytics map configurations to storage.
-     * 
-     * @danishansari-dev - None
-     */
-    saveAnalytics() {
-      this.settings.saveSetting(STORAGE_KEYS.analytics, this.settings.analytics);
-      this.analyticsLastSaveAt = performance.now();
     }
 
     /**
@@ -3536,6 +3949,10 @@
         return;
       }
 
+      if (this.controller.isYouTubePreviewElement(video)) {
+        return;
+      }
+
       const todayKey = getTodayKey();
       if (this.settings.analytics.dailyDate !== todayKey) {
         this.settings.analytics.dailyDate = todayKey;
@@ -3543,8 +3960,9 @@
         this.settings.analytics = this.settings.normalizeAnalytics(this.settings.analytics);
       }
 
-      const rate = normalizePlaybackRate(video.playbackRate || this.settings.rate);
-      const rateLabel = formatRate(rate);
+      const rate = normalizePlaybackRate(video.playbackRate || this.settings.rate, this.settings.speedStep);
+      const savedDelta = Math.max(0, deltaSeconds * (rate - 1));
+      const rateLabel = formatRate(rate, this.settings.speedStep);
       const todayUsage = {
         ...asPlainObject(this.settings.analytics.speedUsageByDate?.[this.settings.analytics.dailyDate])
       };
@@ -3552,7 +3970,7 @@
       todayUsage[rateLabel] = (todayUsage[rateLabel] || 0) + deltaSeconds;
 
       this.settings.analytics.dailyUsageSeconds += deltaSeconds;
-      this.settings.analytics.timeSavedSeconds += Math.max(0, deltaSeconds * (rate - 1));
+      this.settings.analytics.timeSavedSeconds += savedDelta;
       this.settings.analytics.speedUsageSeconds = {
         ...this.settings.analytics.speedUsageSeconds,
         [rateLabel]: (this.settings.analytics.speedUsageSeconds[rateLabel] || 0) + deltaSeconds
@@ -3560,6 +3978,13 @@
       this.settings.analytics.speedUsageByDate = {
         ...this.settings.analytics.speedUsageByDate,
         [this.settings.analytics.dailyDate]: todayUsage
+      };
+
+      this.pendingUsageSeconds += deltaSeconds;
+      this.pendingTimeSavedSeconds += savedDelta;
+      this.pendingByDate[this.settings.analytics.dailyDate] = {
+        ...asPlainObject(this.pendingByDate[this.settings.analytics.dailyDate]),
+        [rateLabel]: (this.pendingByDate[this.settings.analytics.dailyDate]?.[rateLabel] || 0) + deltaSeconds
       };
 
       this.sessionActiveSeconds += deltaSeconds;
@@ -3642,11 +4067,73 @@
 
       // Event listener bindings
       this.boundMessage = this.handleRuntimeMessage.bind(this);
+      this.boundStorageChanged = this.handleStorageChanged.bind(this);
       this.boundPointerMove = this.handlePointerMove.bind(this);
       this.boundFullscreenChange = this.handleFullscreenChange.bind(this);
       this.boundResize = this.handleResize.bind(this);
       this.boundRefresh = this.refresh.bind(this);
       this.boundHoldStop = () => this.widgetUI.stopSpeedHold();
+      this.boundTouchStart = (e) => this.touchAmbientStart(e);
+      this.boundTouchEnd = () => this.touchAmbientEnd();
+      this.touchBoundVideo = null;
+      this.lastBadgeText = null;
+    }
+
+    /**
+     * Pushes the active playback speed badge to the background worker for this tab.
+     * Only sends when the formatted badge text changes to keep IPC minimal.
+     *
+     * @param {number} [rate] - Optional playback rate override.
+     */
+    syncToolbarBadge(rate = this.controller.getCurrentRate()) {
+      const shouldShow = this.settings.showToolbarBadge
+        && this.settings.isExtensionControllingPage()
+        && this.controller.hasActiveVideoPlayer()
+        && Math.abs(rate - 1) > EPSILON;
+      const text = shouldShow ? formatRate(rate, this.settings.speedStep) : "";
+
+      if (text === this.lastBadgeText) {
+        return;
+      }
+      this.lastBadgeText = text;
+
+      try {
+        if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+          chrome.runtime.sendMessage({ type: "YSC_UPDATE_BADGE", text }, () => {
+            void chrome.runtime?.lastError;
+          });
+        }
+      } catch {
+        // Ignore context invalidation errors.
+      }
+    }
+
+    /**
+     * Listens directly to chrome.storage.onChanged so content scripts stay in sync
+     * across tabs without needing the broad "tabs" permission relay.
+     *
+     * @param {object} changes - Changed storage keys map.
+     * @param {string} areaName - Storage area name ("local" / "sync").
+     */
+    handleStorageChanged(changes, areaName) {
+      if (areaName !== "local") {
+        return;
+      }
+
+      const relevant = Object.keys(changes || {}).some((key) => key.startsWith("youtubeSpeedController."));
+      if (!relevant) {
+        return;
+      }
+
+      this.settings.readStoredSettings()
+        .then((settings) => {
+          this.settings.applyStoredSettings(settings);
+          this.refresh();
+          this.syncToolbarBadge();
+        })
+        .catch(() => {
+          // Ignore transient context invalidation.
+        });
     }
 
     /**
@@ -3656,6 +4143,7 @@
      */
     handleRateUpdate(rate) {
       this.widgetUI.updateWidget(rate);
+      this.syncToolbarBadge(rate);
     }
 
     /**
@@ -3664,9 +4152,17 @@
      * @danishansari-dev video - Target playback element.
      */
     handleVideoUpdate(video) {
+      if (this.touchBoundVideo && this.touchBoundVideo !== video) {
+        this.touchBoundVideo.removeEventListener("touchstart", this.boundTouchStart);
+        this.touchBoundVideo.removeEventListener("touchend", this.boundTouchEnd);
+      }
+      if (this.touchBoundVideo !== video) {
+        video.addEventListener("touchstart", this.boundTouchStart, { passive: true });
+        video.addEventListener("touchend", this.boundTouchEnd, { passive: true });
+        this.touchBoundVideo = video;
+      }
       this.widgetUI.placeWidget();
-      video.addEventListener("touchstart", (e) => this.touchAmbientStart(e), { passive: true });
-      video.addEventListener("touchend", () => this.touchAmbientEnd(), { passive: true });
+      this.syncToolbarBadge();
     }
 
     /**
@@ -3708,6 +4204,12 @@
         widgetEnabled: !this.settings.widgetHidden,
         keyboardEnabled: this.settings.keyboardEnabled,
         boostEnabled: this.settings.boostEnabled,
+        boostRate: this.settings.boostRate,
+        boostToggleMode: this.settings.boostToggleMode,
+        speedStep: this.settings.speedStep,
+        audioEnabled: this.settings.audioEnabled,
+        preservesPitch: this.settings.preservesPitch,
+        showToolbarBadge: this.settings.showToolbarBadge,
         rememberPerChannel: this.settings.rememberPerChannel,
         rememberGlobally: this.settings.rememberGlobally,
         rememberPerSite: this.settings.rememberPerSite,
@@ -3790,7 +4292,10 @@
         preferredRate: this.settings.rate,
         minRate: MIN_PLAYBACK_RATE,
         maxRate: MAX_PLAYBACK_RATE,
-        step: SPEED_STEP,
+        step: this.settings.speedStep || SPEED_STEP,
+        loopState: this.controller.loopStart !== null
+          ? (this.controller.loopEnd !== null ? "active" : "a")
+          : "off",
         video: {
           title: hasVideo ? videoTitle() : "",
           duration: hasVideo && Number.isFinite(video.duration) ? video.duration : 0,
@@ -3812,13 +4317,18 @@
           accessBlockedReason: this.settings.getAccessBlockReason(),
           nativeControlsLikely
         },
+        rules: {
+          channelRates: this.settings.channelRates,
+          sitePolicies: this.settings.sitePolicies
+        },
         settings: this.getSettingsSnapshot(),
         shortcuts: this.settings.shortcuts,
         analytics: {
           dailyUsageSeconds: this.settings.analytics.dailyUsageSeconds || 0,
           timeSavedSeconds: this.settings.analytics.timeSavedSeconds || 0,
           mostUsedSpeed: this.analyticsManager.getMostUsedSpeed(),
-          sessionAverageSpeed
+          sessionAverageSpeed,
+          speedUsageByDate: this.settings.analytics.speedUsageByDate || {}
         }
       };
     }
@@ -3849,10 +4359,20 @@
         if (this.settings.autoApplyPreferredSpeed) {
           this.controller.enforcePreferredRate();
         }
+      } else if (key === "preservesPitch") {
+        const video = this.controller.getVideo();
+        if (video) {
+          this.controller.applyPitchPreservation(video);
+        }
+      } else if (key === "showToolbarBadge") {
+        this.syncToolbarBadge();
+      } else if (key === "audioEnabled") {
+        this.refresh();
       }
 
       this.widgetUI.updateWidgetVisibility();
       this.widgetUI.applyFloatingPresentation();
+      this.syncToolbarBadge();
       return true;
     }
 
@@ -3929,6 +4449,44 @@
         this.settings.saveSetting(STORAGE_KEYS.siteAccessMode, this.settings.siteAccessMode);
         this.settings.saveSetting(STORAGE_KEYS.siteAccessList, this.settings.siteAccessList);
         this.refresh();
+        sendResponse({ ok: true, state: this.collectState() });
+        return true;
+      }
+
+      if (message.type === "YSC_DELETE_CHANNEL_RATE") {
+        this.settings.deleteChannelRate(message.channelKey);
+        this.refresh();
+        sendResponse({ ok: true, state: this.collectState() });
+        return true;
+      }
+
+      if (message.type === "YSC_DELETE_SITE_POLICY") {
+        this.settings.deleteSitePolicy(message.host);
+        this.refresh();
+        sendResponse({ ok: true, state: this.collectState() });
+        return true;
+      }
+
+      if (message.type === "YSC_RESET_ANALYTICS") {
+        this.analyticsManager.resetAnalytics();
+        sendResponse({ ok: true, state: this.collectState() });
+        return true;
+      }
+
+      if (message.type === "YSC_SEEK_BY") {
+        this.controller.seekBy(Number(message.deltaSeconds) || 0);
+        sendResponse({ ok: true, state: this.collectState() });
+        return true;
+      }
+
+      if (message.type === "YSC_TOGGLE_AB_LOOP") {
+        this.controller.toggleABLoop();
+        sendResponse({ ok: true, state: this.collectState() });
+        return true;
+      }
+
+      if (message.type === "YSC_TOGGLE_LAST_SPEED") {
+        this.controller.toggleLastSpeed();
         sendResponse({ ok: true, state: this.collectState() });
         return true;
       }
@@ -4017,7 +4575,16 @@
           }
         }
 
-        this.observer.lastPointerVideo = hovered || this.observer.lastPointerVideo;
+        // Why this exists: Clear stale YouTube hover-preview targets once the pointer
+        // leaves the thumbnail card so shortcuts/popup do not keep controlling old previews.
+        if (hovered) {
+          this.observer.lastPointerVideo = hovered;
+        } else if (
+          this.observer.lastPointerVideo
+          && this.controller.isYouTubePreviewElement(this.observer.lastPointerVideo)
+        ) {
+          this.observer.lastPointerVideo = null;
+        }
         const hoveredRect = hovered?.getBoundingClientRect();
         const hoveringYouTubeThumbnail = Boolean(
           hovered
@@ -4055,6 +4622,7 @@
      * @danishansari-dev - None
      */
     handleFullscreenChange() {
+      this.widgetUI.placeWidget();
       this.widgetUI.applyFloatingPresentation();
       this.widgetUI.updateWidgetVisibility();
       this.widgetUI.updateFloatingHoverFromClientPoint(this.observer.lastPointerClientX, this.observer.lastPointerClientY);
@@ -4108,6 +4676,10 @@
       if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
         chrome.runtime.onMessage.addListener(this.boundMessage);
       }
+      if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
+        chrome.storage.onChanged.addListener(this.boundStorageChanged);
+      }
+      this.syncToolbarBadge();
 
       window.addEventListener("pointermove", this.boundPointerMove, true);
       window.addEventListener("fullscreenchange", this.boundFullscreenChange);
@@ -4143,6 +4715,14 @@
 
       if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
         chrome.runtime.onMessage.removeListener(this.boundMessage);
+      }
+      if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
+        chrome.storage.onChanged.removeListener(this.boundStorageChanged);
+      }
+      if (this.touchBoundVideo) {
+        this.touchBoundVideo.removeEventListener("touchstart", this.boundTouchStart);
+        this.touchBoundVideo.removeEventListener("touchend", this.boundTouchEnd);
+        this.touchBoundVideo = null;
       }
 
       window.removeEventListener("pointermove", this.boundPointerMove, true);
