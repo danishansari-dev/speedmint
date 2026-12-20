@@ -1036,3 +1036,260 @@ p {
   color: var(--text);
 }
 
+/* Why this exists:
+   Positions the Share trigger beside the power toggle without shifting the brand header.
+*/
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.share-icon-btn {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  color: var(--text);
+  background: var(--surface-soft);
+  transition: background .14s ease, transform .12s ease;
+}
+
+.share-icon-btn:hover {
+  background: var(--surface-hover);
+  transform: translateY(-1px);
+}
+
+.share-icon-btn[aria-expanded="true"] {
+  color: #fff;
+  background: var(--accent);
+}
+
+/* Why this exists:
+   Compact inline share panel right below the topbar so users can send SpeedMint
+   via WhatsApp or copy the recommendation message from any tab.
+*/
+.share-sheet {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--hairline);
+  background:
+    linear-gradient(135deg, rgba(37, 211, 102, .08), rgba(255, 49, 90, .05)),
+    var(--surface-raised);
+  box-shadow: var(--shadow-panel);
+  animation: fadeInTab .18s ease-out;
+}
+
+.share-sheet[hidden] {
+  display: none;
+}
+
+.share-close-btn {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  color: var(--muted);
+  background: transparent;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.share-close-btn:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.share-preview {
+  margin: 0 0 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  color: var(--muted);
+  background: var(--surface-soft);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-line;
+  word-break: break-word;
+}
+
+.share-actions {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+}
+
+.share-whatsapp-btn {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  color: #0b1f13;
+  background: #25d366;
+  font-size: 12px;
+  font-weight: 720;
+  box-shadow: 0 8px 18px rgba(37, 211, 102, .22);
+  transition: transform .12s ease, filter .14s ease;
+}
+
+.share-whatsapp-btn:hover {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+
+.time-remaining-row {
+  display: flex;
+  justify-content: flex-end;
+  min-height: 14px;
+  margin: -4px 0 8px;
+  color: var(--cyan);
+  font-size: 11px;
+  font-weight: 640;
+}
+
+.quick-actions-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.mini-action-btn {
+  min-height: 28px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 680;
+  white-space: nowrap;
+}
+
+.mini-action-btn.is-active {
+  color: #fff;
+  background: var(--accent);
+}
+
+.site-toggle-btn {
+  margin-bottom: 10px;
+  border: 1px solid var(--hairline);
+}
+
+.site-toggle-btn.is-disabled-site {
+  color: #fff;
+  background: var(--accent);
+  border-color: transparent;
+}
+
+.saved-rules-list {
+  display: grid;
+  gap: 6px;
+  max-height: 150px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.saved-rule-item {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--surface-soft);
+  font-size: 11px;
+}
+
+.saved-rule-item strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-weight: 650;
+}
+
+.saved-rule-item span {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.rule-rate-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--cyan);
+  font-size: 10px;
+  font-weight: 720;
+}
+
+.rule-delete-btn,
+.shortcut-clear-btn {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  color: var(--muted);
+  background: transparent;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.rule-delete-btn:hover,
+.shortcut-clear-btn:hover {
+  color: var(--accent-2);
+  background: var(--surface-hover);
+}
+
+.shortcut-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.insights-tools {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.insights-tools .ghost-button {
+  padding: 0 6px;
+  font-size: 10px;
+  font-weight: 680;
+  border: 0;
+  border-radius: 8px;
+}
+
+.danger-ghost:hover {
+  color: #fff;
+  background: var(--accent);
+}
+
+.insights-feedback {
+  margin: 8px 0 0;
+  color: var(--cyan);
+  text-align: center;
+}
+
+.saved-rules-empty {
+  margin: 0;
+  padding: 10px;
+  border-radius: 9px;
+  color: var(--soft);
+  background: var(--surface-soft);
+  font-size: 11px;
+  text-align: center;
+}
+
