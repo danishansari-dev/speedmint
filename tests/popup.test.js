@@ -19,7 +19,8 @@ describe("popup.js tests", () => {
         }),
         sendMessage: jest.fn((tabId, msg, callback) => {
           callback({ ok: true, state: mockState });
-        })
+        }),
+        create: jest.fn()
       },
       storage: {
         local: {
@@ -59,6 +60,9 @@ describe("popup.js tests", () => {
       global.renderState = renderState;
       global.setPopupState = (s) => { state = s; };
       global.test_normalizeFallbackShortcuts = normalizeFallbackShortcuts;
+      global.test_buildShareMessage = buildShareMessage;
+      global.test_buildWhatsAppShareUrl = buildWhatsAppShareUrl;
+      global.test_setShareSheetOpen = setShareSheetOpen;
     `;
     
     // Evaluate the script in this global environment
@@ -184,5 +188,62 @@ describe("popup.js tests", () => {
 
     expect(document.getElementById("settingsGrid").textContent).not.toContain("Wheel / pinch");
     expect(document.getElementById("shortcutList").textContent).not.toContain("alternative");
+  });
+
+  test("share sheet builds WhatsApp URL and toggles cleanly", () => {
+    const message = global.test_buildShareMessage();
+    expect(message).toContain("SpeedMint");
+    expect(message).toContain("https://speedmint.vercel.app/");
+    expect(message).toContain("https://chromewebstore.google.com/detail/gjinmpjidodkbcgooeldokolkgejcfcp");
+
+    const whatsappUrl = global.test_buildWhatsAppShareUrl(message);
+    expect(whatsappUrl.startsWith("https://wa.me/?text=")).toBe(true);
+    expect(decodeURIComponent(whatsappUrl.replace("https://wa.me/?text=", ""))).toBe(message);
+
+    const shareSheet = document.getElementById("shareSheet");
+    const shareToggleBtn = document.getElementById("shareToggleBtn");
+    expect(shareSheet.hidden).toBe(true);
+
+    shareToggleBtn.click();
+    expect(shareSheet.hidden).toBe(false);
+    expect(shareToggleBtn.getAttribute("aria-expanded")).toBe("true");
+
+    document.getElementById("shareWhatsappBtn").click();
+    expect(global.chrome.tabs.create).toHaveBeenCalledWith({ url: whatsappUrl });
+
+    document.getElementById("closeShareBtn").click();
+    expect(shareSheet.hidden).toBe(true);
+    expect(shareToggleBtn.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  test("popup shows time remaining, renders saved rules, and preserves focused access list input", () => {
+    global.setPopupState({
+      ...mockState,
+      rate: 2,
+      video: { title: "Lecture", duration: 600, currentTime: 120, paused: false },
+      rules: {
+        channelRates: { "/@codingchannel": 1.25 },
+        sitePolicies: { "coursera.org": { preferredRate: 1.75 } }
+      },
+      tab: {
+        domain: "coursera.org",
+        url: "https://www.coursera.org/learn/test",
+        siteDisabled: false,
+        siteAccessMode: "all",
+        siteAccessList: ["example.com"]
+      }
+    });
+    global.renderState();
+
+    expect(document.getElementById("timeRemaining").textContent).toBe("4:00 left at 2x");
+    expect(document.getElementById("savedRulesCount").textContent).toBe("2 rules");
+    expect(document.getElementById("savedRulesList").textContent).toContain("/@codingchannel");
+    expect(document.getElementById("savedRulesList").textContent).toContain("coursera.org");
+
+    const accessInput = document.getElementById("accessListInput");
+    accessInput.value = "netflix.com";
+    accessInput.focus();
+    global.renderState();
+    expect(accessInput.value).toBe("netflix.com");
   });
 });
