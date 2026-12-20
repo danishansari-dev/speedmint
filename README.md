@@ -1,7 +1,7 @@
 # SpeedMint – Video Speed Controller
 
-[![Chrome Web Store](https://img.shields.io/badge/Chrome_Web_Store-v0.3.2-blue.svg?logo=google-chrome&logoColor=white)](https://chromewebstore.google.com/detail/gjinmpjidodkbcgooeldokolkgejcfcp)
-[![Mozilla Add-on](https://img.shields.io/badge/Firefox_Add--on-v0.3.2-orange.svg?logo=firefox-browser&logoColor=white)](https://addons.mozilla.org/en-US/firefox/addon/universal-video-speed-ctrl/)
+[![Chrome Web Store](https://img.shields.io/badge/Chrome_Web_Store-v0.3.3-blue.svg?logo=google-chrome&logoColor=white)](https://chromewebstore.google.com/detail/gjinmpjidodkbcgooeldokolkgejcfcp)
+[![Mozilla Add-on](https://img.shields.io/badge/Firefox_Add--on-v0.3.3-orange.svg?logo=firefox-browser&logoColor=white)](https://addons.mozilla.org/en-US/firefox/addon/universal-video-speed-ctrl/)
 [![Product Hunt](https://img.shields.io/badge/Product_Hunt-SpeedMint-DA552F.svg?logo=producthunt&logoColor=white)](https://www.producthunt.com/products/speedmint-2)
 [![Website](https://img.shields.io/badge/Website-speedmint.vercel.app-ff315a.svg)](https://speedmint.vercel.app/)
 [![Medium](https://img.shields.io/badge/Medium-Launch_Story-000000.svg?logo=medium&logoColor=white)](https://danishansari-dev.medium.com/why-i-built-speedmint-a-fast-zero-clutter-video-speed-controller-0-25x-to-10x-654d63802383)
@@ -57,7 +57,10 @@ The promotional assets in `store-assets/` detail the user interface:
 | `\` | Reset Speed | Instantly restores playback rate back to normal `1.0x`. |
 | Hold `X` | Temporary Boost | Speeds up video while pressed; restores rate on key release. |
 | `Shift` + `S` | Toggle Widget | Hides or reveals the floating controls widget overlay. |
-| `Shift` + `H` | Toggle HUD Toast | Toggles the center fullscreen toast speed notification. |
+| `Shift` + `H` | Toggle HUD Toast | Toggles the center frosted toast speed notification. |
+| `←` / `→` (YouTube hover preview) | Seek Preview ±5s | Rewinds or forwards the hovered YouTube home/feed preview video without opening it. |
+| `M` (YouTube hover preview) | Mute / Unmute Preview | Toggles audio on the hovered YouTube preview card via its native mute button. |
+| `C` (YouTube hover preview) | Captions On / Off | Toggles closed captions on the hovered YouTube preview card when available. |
 
 ---
 
