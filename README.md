@@ -46,6 +46,8 @@ The promotional assets in `store-assets/` detail the user interface:
 
 ![Fullscreen HUD Toast](store-assets/screenshot-05-overlay-1280x800.png)
 
+![YouTube Hover Preview Controls](store-assets/screenshot-07-hover-preview-1280x800.png)
+
 ---
 
 ## Default Keyboard Shortcuts
