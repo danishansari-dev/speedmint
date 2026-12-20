@@ -1326,7 +1326,8 @@ document.addEventListener("visibilitychange", () => {
   refreshState();
   startPolling();
 });
-window.addEventListener("unload", stopPolling);
+// Use pagehide instead of deprecated unload so Chromium Permissions Policy never logs a violation.
+window.addEventListener("pagehide", stopPolling);
 wireHoldButton(els.decreaseBtn, -1);
 wireHoldButton(els.increaseBtn, 1);
 
