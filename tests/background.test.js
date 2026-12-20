@@ -10,10 +10,18 @@ global.importScripts = (path) => {
 let storageData = {};
 let installedListener = null;
 let startupListener = null;
-let storageOnChangedListener = null;
+let messageListener = null;
 
 // Mock chrome extension API
 global.chrome = {
+  action: {
+    setBadgeText: jest.fn((details, callback) => {
+      if (callback) callback();
+    }),
+    setBadgeBackgroundColor: jest.fn((details, callback) => {
+      if (callback) callback();
+    })
+  },
   runtime: {
     lastError: null,
     onInstalled: {
@@ -24,6 +32,11 @@ global.chrome = {
     onStartup: {
       addListener: (fn) => {
         startupListener = fn;
+      }
+    },
+    onMessage: {
+      addListener: (fn) => {
+        messageListener = fn;
       }
     }
   },
@@ -108,5 +121,16 @@ describe("background.js seeding and migration tests", () => {
     // Removed alternative shortcuts should be pruned
     expect(migrated.increaseAlt).toBeUndefined();
     expect(migrated.decreaseAlt).toBeUndefined();
+  });
+
+  test("updates toolbar badge via YSC_UPDATE_BADGE message without tabs permission", () => {
+    expect(messageListener).toBeInstanceOf(Function);
+    const sendResponse = jest.fn();
+
+    messageListener({ type: "YSC_UPDATE_BADGE", text: "1.5x" }, { tab: { id: 42 } }, sendResponse);
+
+    expect(chrome.action.setBadgeText).toHaveBeenCalledWith({ tabId: 42, text: "1.5x" }, expect.any(Function));
+    expect(chrome.action.setBadgeBackgroundColor).toHaveBeenCalledWith({ tabId: 42, color: "#ff315a" }, expect.any(Function));
+    expect(sendResponse).toHaveBeenCalledWith({ ok: true });
   });
 });
