@@ -39,4 +39,33 @@ describe("constants.js unit tests", () => {
     expect(shortcuts.decreaseAlt).toBeUndefined();
     expect(globalThis.YSC_STORAGE_KEYS.mouseWheelEnabled).toBeUndefined();
   });
+
+  test("YSC_HOST_MATCHES handles exact, subdomain, and wildcard patterns", () => {
+    const matches = globalThis.YSC_HOST_MATCHES;
+    expect(matches("netflix.com", "netflix.com")).toBe(true);
+    expect(matches("www.netflix.com", "netflix.com")).toBe(true);
+    expect(matches("sub.app.coursera.org", "*.coursera.org")).toBe(true);
+    expect(matches("coursera.org", "*.coursera.org")).toBe(true);
+    expect(matches("notnetflix.com", "netflix.com")).toBe(false);
+    expect(matches("example.com", "netflix.com")).toBe(false);
+  });
+
+  test("YSC_FIND_MATCHING_POLICY_KEY picks the most specific domain rule", () => {
+    const findKey = globalThis.YSC_FIND_MATCHING_POLICY_KEY;
+    const map = {
+      "example.com": { preferredRate: 1.5 },
+      "video.example.com": { preferredRate: 2 }
+    };
+    expect(findKey("video.example.com", map)).toBe("video.example.com");
+    expect(findKey("www.example.com", map)).toBe("example.com");
+    expect(findKey("other.org", map)).toBeNull();
+  });
+
+  test("YSC_FORMAT_RATE supports custom step sizes", () => {
+    const format = globalThis.YSC_FORMAT_RATE;
+    expect(format(1.13, 0.1)).toBe("1.1x");
+    expect(format(1.16, 0.1)).toBe("1.2x");
+    expect(format(1.07, 0.05)).toBe("1.05x");
+    expect(format(1.3, 0.5)).toBe("1.5x");
+  });
 });
