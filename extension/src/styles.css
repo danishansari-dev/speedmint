@@ -95,7 +95,9 @@
 }
 
 .html5-video-player .ysc-speed-toast,
-body > .ysc-speed-toast {
+body > .ysc-speed-toast,
+:fullscreen .ysc-speed-toast,
+:-webkit-full-screen .ysc-speed-toast {
   align-items: center;
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0)),
@@ -128,12 +130,17 @@ body > .ysc-speed-toast {
   z-index: 1000;
 }
 
-body > .ysc-speed-toast {
+body > .ysc-speed-toast,
+:fullscreen > .ysc-speed-toast,
+:-webkit-full-screen > .ysc-speed-toast {
   position: fixed;
+  z-index: 2147483647;
 }
 
 .html5-video-player .ysc-speed-toast-visible,
-body > .ysc-speed-toast-visible {
+body > .ysc-speed-toast-visible,
+:fullscreen .ysc-speed-toast-visible,
+:-webkit-full-screen .ysc-speed-toast-visible {
   opacity: 1;
   transform: translate(-50%, -50%) scale(1);
 }
@@ -274,6 +281,11 @@ ytd-video-preview .ysc-speed-toast-rate {
     visibility 0s linear 0.2s;
   visibility: hidden;
   z-index: 2147483645;
+}
+
+:fullscreen .ysc-speed-widget.ysc-speed-widget--floating,
+:-webkit-full-screen .ysc-speed-widget.ysc-speed-widget--floating {
+  z-index: 2147483647;
 }
 
 .ysc-speed-widget.ysc-speed-widget--floating.ysc-speed-widget--ambient {
