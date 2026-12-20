@@ -21,11 +21,37 @@
             </div>
           </div>
         </div>
-        <label class="power-toggle" title="Enable extension">
-          <input id="enabledToggle" type="checkbox" checked>
-          <span></span>
-        </label>
+        <div class="topbar-actions">
+          <button class="share-icon-btn" id="shareToggleBtn" type="button" title="Share SpeedMint" aria-label="Share SpeedMint" aria-expanded="false" aria-controls="shareSheet">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="18" cy="5" r="3"></circle>
+              <circle cx="6" cy="12" r="3"></circle>
+              <circle cx="18" cy="19" r="3"></circle>
+              <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+              <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+            </svg>
+          </button>
+          <label class="power-toggle" title="Enable extension">
+            <input id="enabledToggle" type="checkbox" checked>
+            <span></span>
+          </label>
+        </div>
       </header>
+
+      <!-- SHARE SHEET -->
+      <section class="share-sheet" id="shareSheet" role="dialog" aria-label="Share SpeedMint" hidden>
+        <div class="section-heading">
+          <h2>Share SpeedMint</h2>
+          <button class="share-close-btn" id="closeShareBtn" type="button" aria-label="Close share panel">×</button>
+        </div>
+        <p class="share-preview" id="shareMessagePreview"></p>
+        <div class="share-actions">
+          <button class="share-whatsapp-btn" id="shareWhatsappBtn" type="button">
+            Share on WhatsApp
+          </button>
+          <button class="ghost-button" id="copyShareBtn" type="button">Copy</button>
+        </div>
+      </section>
 
       <nav class="nav-tabs">
         <button class="nav-tab-btn active" data-tab-target="control" type="button">Control</button>
@@ -78,6 +104,15 @@
             <div class="video-progress"><span id="videoProgress"></span></div>
             <span id="duration">0:00</span>
           </div>
+          <div class="time-remaining-row">
+            <span id="timeRemaining"></span>
+          </div>
+          <div class="quick-actions-row">
+            <button class="ghost-button mini-action-btn" id="seekBackBtn" type="button" title="Rewind 5 seconds">-5s</button>
+            <button class="ghost-button mini-action-btn" id="seekForwardBtn" type="button" title="Forward 10 seconds">+10s</button>
+            <button class="ghost-button mini-action-btn" id="toggleLastSpeedBtn" type="button" title="Toggle between last two speeds">⇄ Last</button>
+            <button class="ghost-button mini-action-btn" id="abLoopBtn" type="button" title="Set A-B loop segment">A-B Loop</button>
+          </div>
           <div class="metric-row">
             <div><span>Speed</span><strong id="infoSpeed">1x</strong></div>
             <div><span>Domain</span><strong id="domainText">youtube.com</strong></div>
@@ -120,19 +155,20 @@
             </svg>
             <span id="siteDomainLabel">-</span>
           </p>
+          <button class="ghost-button full-width site-toggle-btn" id="siteDisableToggle" type="button" disabled>Disable on this site</button>
           <label class="select-field site-native-field">
             <span>Speed control mode</span>
             <select id="siteNativeMode">
-              <option value="default">Use default (above)</option>
+              <option value="default">Use default (Settings)</option>
               <option value="override">Override native</option>
               <option value="sync">Sync with native</option>
             </select>
           </label>
           <div class="section-heading subheading">
             <h3>Access Gating List</h3>
-            <span>Optional</span>
+            <span>Subdomains included</span>
           </div>
-          <p class="muted-copy">Restrict the extension to certain domains, or block specific domains. One host per line (e.g. <code>netflix.com</code>).</p>
+          <p class="muted-copy">Restrict the extension to certain domains, or block specific domains. One host per line (e.g. <code>netflix.com</code> or <code>*.coursera.org</code>).</p>
           <label class="select-field">
             <span>List mode</span>
             <select id="accessModeSelect">
@@ -141,8 +177,13 @@
               <option value="blacklist">Blacklist</option>
             </select>
           </label>
-          <textarea id="accessListInput" class="access-list" rows="4" spellcheck="false" placeholder="example.com&#10;sub.example.org"></textarea>
+          <textarea id="accessListInput" class="access-list" rows="3" spellcheck="false" placeholder="example.com&#10;*.example.org"></textarea>
           <button class="ghost-button full-width" id="saveAccessList" type="button">Save list</button>
+          <div class="section-heading subheading">
+            <h3>Saved Speed Rules</h3>
+            <span id="savedRulesCount">0 rules</span>
+          </div>
+          <div class="saved-rules-list" id="savedRulesList"></div>
         </section>
       </div>
 
@@ -151,9 +192,32 @@
         <section class="settings-panel">
           <div class="section-heading">
             <h2>Smart Settings</h2>
-            <span>Synced</span>
+            <span>Local</span>
           </div>
           <div class="settings-grid" id="settingsGrid"></div>
+          <div class="split-controls">
+            <label class="select-field">
+              <span>Speed step</span>
+              <select id="speedStepSelect">
+                <option value="0.05">0.05x</option>
+                <option value="0.1">0.1x</option>
+                <option value="0.25">0.25x</option>
+                <option value="0.5">0.5x</option>
+              </select>
+            </label>
+            <label class="select-field">
+              <span>Boost speed</span>
+              <select id="boostRateSelect">
+                <option value="1.5">1.5x</option>
+                <option value="2">2x</option>
+                <option value="2.5">2.5x</option>
+                <option value="3">3x</option>
+                <option value="4">4x</option>
+                <option value="5">5x</option>
+                <option value="10">10x</option>
+              </select>
+            </label>
+          </div>
           <div class="split-controls">
             <label class="select-field">
               <span>Startup speed</span>
@@ -172,12 +236,12 @@
         <!-- WHAT'S NEW PANEL -->
         <section class="whats-new-panel">
           <div class="section-heading">
-            <h2>What's New in v0.3.2</h2>
+            <h2 id="whatsNewTitle">What's New in v0.3.3</h2>
             <span>Changelog</span>
           </div>
           <ul class="changelog-list">
-            <li>🚀 <strong>SpeedMint Rebrand:</strong> Official new identity, refreshed icons, and <a href="https://speedmint.vercel.app/" target="_blank" rel="noreferrer">speedmint.vercel.app</a> companion site.</li>
-            <li>🌍 <strong>Global SEO &amp; Languages:</strong> Localized store metadata across 11 languages plus offline usage insights.</li>
+            <li>⚡ <strong>Power Controls:</strong> Custom step sizes (`0.05x–0.5x`), custom boost speed/toggle mode, A-B loop, quick seek, and live toolbar speed badge.</li>
+            <li>🛠 <strong>Smarter Rules &amp; Audio:</strong> Fixed channel-first precedence, subdomain/wildcard matching, saved rules manager, fullscreen widget/toast fixes, and optional <code>&lt;audio&gt;</code> speed support.</li>
           </ul>
         </section>
       </div>
@@ -195,6 +259,13 @@
             <div><span>Today</span><strong id="dailyUsage">0m</strong></div>
             <div><span>Session avg</span><strong id="sessionAverage">1x</strong></div>
           </div>
+          <div class="insights-tools">
+            <button class="ghost-button" id="exportSettingsBtn" type="button">Export JSON</button>
+            <button class="ghost-button" id="importSettingsBtn" type="button">Import JSON</button>
+            <button class="ghost-button danger-ghost" id="resetAnalyticsBtn" type="button">Reset Stats</button>
+            <input id="importSettingsInput" type="file" accept="application/json" hidden>
+          </div>
+          <p class="muted-copy insights-feedback" id="insightsFeedback" hidden></p>
         </section>
 
         <!-- REVIEW PROMPT CARD -->
