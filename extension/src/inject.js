@@ -12,13 +12,25 @@
  * that prohibit inline scripts.
  */
 (() => {
+  if (window.__yscHistoryPatched) {
+    return;
+  }
+  window.__yscHistoryPatched = true;
+
   /**
-   * Dispatches a navigation message to the window.
-   * 
+   * Dispatches a same-origin navigation message to the isolated world content script.
+   *
    * @danishansari-dev - None
    * @returns {void}
    */
-  const notify = () => window.postMessage({ type: "YSC_SPA_NAVIGATE" }, "*");
+  const notify = () => {
+    try {
+      const targetOrigin = location.origin && location.origin !== "null" ? location.origin : "*";
+      window.postMessage({ type: "YSC_SPA_NAVIGATE" }, targetOrigin);
+    } catch {
+      // Ignore restricted frame origins (e.g. sandboxed iframes).
+    }
+  };
 
   /**
    * Patches a history method to trigger a notification when called.
