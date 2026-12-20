@@ -19,14 +19,18 @@ if (!globalThis.YSC_DEFAULT_SHORTCUTS) {
 const SETTING_DEFS = [
   ["widgetEnabled", "Floating widget", "Inline or floating controls"],
   ["keyboardEnabled", "Shortcuts", "Keyboard layer"],
-  ["boostEnabled", "Boost mode", "Hold X"],
+  ["boostEnabled", "Boost mode", "Hold or toggle X"],
+  ["boostToggleMode", "Boost toggle", "Tap instead of hold"],
   ["rememberPerChannel", "Per channel", "YouTube channel memory"],
   ["rememberGlobally", "Global memory", "Last speed everywhere"],
   ["rememberPerSite", "Per website", "Speed memory per domain"],
   ["autoApplyPreferredSpeed", "Auto apply", "New players"],
   ["compactMode", "Compact mode", "Tighter widget"],
   ["overlayEnabled", "Overlay", "Speed toast"],
-  ["fullscreenOnlyControls", "Fullscreen only", "Hide inline widget"]
+  ["fullscreenOnlyControls", "Fullscreen only", "Hide inline widget"],
+  ["preservesPitch", "Preserve pitch", "Natural audio tone"],
+  ["audioEnabled", "Audio support", "Podcasts & <audio>"],
+  ["showToolbarBadge", "Toolbar badge", "Show speed on icon"]
 ];
 const SHORTCUT_NAMES = {
   increase: "Increase speed",
@@ -35,6 +39,10 @@ const SHORTCUT_NAMES = {
   boost: "Temporary boost",
   widgetToggle: "Toggle widget",
   overlayToggle: "Toggle overlay",
+  toggleLastSpeed: "Toggle last speed",
+  seekBack: "Seek back 5s",
+  seekForward: "Seek forward 10s",
+  abLoop: "A-B loop",
   preset1: "Preset 1x",
   preset2: "Preset 2x",
   preset3: "Preset 3x",
@@ -59,11 +67,19 @@ const els = {
   tabStatus: $("#tabStatus"),
   currentTime: $("#currentTime"),
   duration: $("#duration"),
+  timeRemaining: $("#timeRemaining"),
   videoProgress: $("#videoProgress"),
+  seekBackBtn: $("#seekBackBtn"),
+  seekForwardBtn: $("#seekForwardBtn"),
+  toggleLastSpeedBtn: $("#toggleLastSpeedBtn"),
+  abLoopBtn: $("#abLoopBtn"),
   infoSpeed: $("#infoSpeed"),
   domainText: $("#domainText"),
   settingsGrid: $("#settingsGrid"),
+  speedStepSelect: $("#speedStepSelect"),
+  boostRateSelect: $("#boostRateSelect"),
   startupSpeed: $("#startupSpeed"),
+  whatsNewTitle: $("#whatsNewTitle"),
   shortcutSearch: $("#shortcutSearch"),
   shortcutList: $("#shortcutList"),
   resetShortcuts: $("#resetShortcuts"),
@@ -72,17 +88,31 @@ const els = {
   mostUsed: $("#mostUsed"),
   dailyUsage: $("#dailyUsage"),
   sessionAverage: $("#sessionAverage"),
+  exportSettingsBtn: $("#exportSettingsBtn"),
+  importSettingsBtn: $("#importSettingsBtn"),
+  importSettingsInput: $("#importSettingsInput"),
+  resetAnalyticsBtn: $("#resetAnalyticsBtn"),
+  insightsFeedback: $("#insightsFeedback"),
   defaultNativeMode: $("#defaultNativeMode"),
   siteDomainLabel: $("#siteDomainLabel"),
+  siteDisableToggle: $("#siteDisableToggle"),
   siteNativeMode: $("#siteNativeMode"),
   accessModeSelect: $("#accessModeSelect"),
   accessListInput: $("#accessListInput"),
   saveAccessList: $("#saveAccessList"),
+  savedRulesCount: $("#savedRulesCount"),
+  savedRulesList: $("#savedRulesList"),
   sitePanelHint: $("#sitePanelHint"),
   reviewPromptCard: $("#reviewPromptCard"),
   promptTimeSaved: $("#promptTimeSaved"),
   rateBtn: $("#rateBtn"),
-  dismissReviewBtn: $("#dismissReviewBtn")
+  dismissReviewBtn: $("#dismissReviewBtn"),
+  shareToggleBtn: $("#shareToggleBtn"),
+  shareSheet: $("#shareSheet"),
+  closeShareBtn: $("#closeShareBtn"),
+  shareMessagePreview: $("#shareMessagePreview"),
+  shareWhatsappBtn: $("#shareWhatsappBtn"),
+  copyShareBtn: $("#copyShareBtn")
 };
 
 let activeTabId = null;
@@ -94,10 +124,26 @@ let holdInterval = 0;
 let holdActivated = false;
 let suppressClick = false;
 let pollTimer = 0;
+let lastPresetsSig = "";
+let lastSettingsSig = "";
+let lastShortcutsSig = "";
+let lastRulesSig = "";
 
-const clampRate = (rate) => Math.min(MAX_RATE, Math.max(MIN_RATE, Math.round(Number(rate) / SPEED_STEP) * SPEED_STEP));
+const activeStep = () => {
+  const allowed = globalThis.YSC_ALLOWED_STEPS || [0.05, 0.1, 0.25, 0.5];
+  const candidate = Number(state?.settings?.speedStep ?? SPEED_STEP);
+  return allowed.includes(candidate) ? candidate : SPEED_STEP;
+};
+const clampRate = (rate, step = activeStep()) => {
+  return Math.min(MAX_RATE, Math.max(MIN_RATE, Math.round(Number(rate) / step) * step));
+};
 // Use shared formatRate from constants.js, with local fallback
-const formatRate = globalThis.YSC_FORMAT_RATE || ((rate) => `${String(Number(clampRate(rate).toFixed(2)))}x`);
+const formatRate = (rate, step = activeStep()) => {
+  if (globalThis.YSC_FORMAT_RATE) {
+    return globalThis.YSC_FORMAT_RATE(rate, step);
+  }
+  return `${String(Number(clampRate(rate, step).toFixed(2)))}x`;
+};
 
 const formatTime = (seconds) => {
   const value = Number(seconds);
@@ -315,6 +361,11 @@ const getConflicts = () => {
 };
 
 const renderPresets = () => {
+  const sig = `${state?.rate || 1}|${state?.enabled}|${state?.hasVideo}|${activeStep()}`;
+  if (sig === lastPresetsSig && els.presetGrid.children.length > 0) {
+    return;
+  }
+  lastPresetsSig = sig;
   els.presetGrid.innerHTML = "";
 
   for (const preset of PRESETS) {
@@ -330,6 +381,11 @@ const renderPresets = () => {
 };
 
 const renderSettings = () => {
+  const sig = JSON.stringify(state?.settings || {});
+  if (sig === lastSettingsSig && els.settingsGrid.children.length > 0) {
+    return;
+  }
+  lastSettingsSig = sig;
   els.settingsGrid.innerHTML = "";
 
   for (const [key, title, subtitle] of SETTING_DEFS) {
@@ -368,14 +424,25 @@ const renderSettings = () => {
   for (const speed of STARTUP_SPEEDS) {
     const option = document.createElement("option");
     option.value = String(speed);
-    option.textContent = formatRate(speed);
+    option.textContent = formatRate(speed, 0.25);
     els.startupSpeed.append(option);
   }
   els.startupSpeed.value = String(state?.settings?.startupDefaultSpeed || 1);
+  if (els.speedStepSelect) {
+    els.speedStepSelect.value = String(activeStep());
+  }
+  if (els.boostRateSelect) {
+    els.boostRateSelect.value = String(state?.settings?.boostRate || 2);
+  }
 };
 
-const renderShortcuts = () => {
+const renderShortcuts = (force = false) => {
   const query = els.shortcutSearch.value.trim().toLowerCase();
+  const sig = `${query}|${recordingAction || ""}|${JSON.stringify(shortcuts || {})}`;
+  if (!force && sig === lastShortcutsSig && els.shortcutList.children.length > 0) {
+    return;
+  }
+  lastShortcutsSig = sig;
   const conflicts = getConflicts();
 
   els.conflictWarning.hidden = conflicts.size === 0;
@@ -400,21 +467,141 @@ const renderShortcuts = () => {
     const strong = document.createElement("strong");
     strong.textContent = name;
     const span = document.createElement("span");
-    span.textContent = conflicts.has(action) ? "Shortcut conflict" : "Click keycap to edit";
+    span.textContent = conflicts.has(action)
+      ? "Shortcut conflict"
+      : (shortcut.code ? "Click keycap to edit" : "Unassigned — click to set");
     textGroup.append(strong, span);
+
+    const actions = document.createElement("div");
+    actions.className = "shortcut-actions";
 
     const button = document.createElement("button");
     button.className = `keycap ${recordingAction === action ? "recording" : ""}`;
     button.type = "button";
-    button.textContent = recordingAction === action ? "Press keys" : shortcut.label;
+    button.textContent = recordingAction === action ? "Press keys" : (shortcut.label || "None");
 
-    card.append(textGroup, button);
+    actions.append(button);
+
+    if (shortcut.code && recordingAction !== action) {
+      const clearBtn = document.createElement("button");
+      clearBtn.className = "shortcut-clear-btn";
+      clearBtn.type = "button";
+      clearBtn.title = `Clear ${name}`;
+      clearBtn.setAttribute("aria-label", `Clear ${name}`);
+      clearBtn.textContent = "×";
+      clearBtn.addEventListener("click", () => {
+        shortcuts = {
+          ...shortcuts,
+          [action]: { ...shortcut, code: "", label: "", shift: false, ctrl: false, alt: false, meta: false }
+        };
+        renderShortcuts(true);
+        updateShortcuts();
+      });
+      actions.append(clearBtn);
+    }
+
+    card.append(textGroup, actions);
 
     button.addEventListener("click", () => {
       recordingAction = recordingAction === action ? null : action;
-      renderShortcuts();
+      renderShortcuts(true);
     });
     els.shortcutList.append(card);
+  }
+};
+
+/**
+ * Renders saved per-site and per-channel speed rules with delete actions.
+ */
+const renderSavedRules = () => {
+  if (!els.savedRulesList || !els.savedRulesCount) {
+    return;
+  }
+
+  const channelRates = state?.rules?.channelRates || {};
+  const sitePolicies = state?.rules?.sitePolicies || {};
+  const sig = JSON.stringify({ channelRates, sitePolicies });
+  if (sig === lastRulesSig) {
+    return;
+  }
+  lastRulesSig = sig;
+
+  const entries = [];
+  for (const [channelKey, rate] of Object.entries(channelRates)) {
+    entries.push({ kind: "channel", key: channelKey, label: channelKey, meta: "YouTube channel", rate });
+  }
+  for (const [host, policy] of Object.entries(sitePolicies)) {
+    const parts = [];
+    if (policy?.disabled) parts.push("Disabled");
+    if (policy?.nativeMode) parts.push(`Native: ${policy.nativeMode}`);
+    entries.push({
+      kind: "site",
+      key: host,
+      label: host,
+      meta: parts.length ? parts.join(" · ") : "Website rule",
+      rate: policy?.preferredRate ?? null
+    });
+  }
+
+  els.savedRulesCount.textContent = `${entries.length} ${entries.length === 1 ? "rule" : "rules"}`;
+  els.savedRulesList.innerHTML = "";
+
+  if (!entries.length) {
+    const empty = document.createElement("p");
+    empty.className = "saved-rules-empty";
+    empty.textContent = "No saved site or channel speed rules yet.";
+    els.savedRulesList.append(empty);
+    return;
+  }
+
+  for (const entry of entries) {
+    const row = document.createElement("div");
+    row.className = "saved-rule-item";
+
+    const info = document.createElement("div");
+    const nameEl = document.createElement("strong");
+    nameEl.textContent = entry.label;
+    nameEl.title = entry.label;
+    const metaEl = document.createElement("span");
+    metaEl.textContent = entry.meta;
+    info.append(nameEl, metaEl);
+
+    const pill = document.createElement("span");
+    pill.className = "rule-rate-pill";
+    pill.textContent = Number.isFinite(Number(entry.rate)) ? formatRate(entry.rate) : "Policy";
+
+    const delBtn = document.createElement("button");
+    delBtn.className = "rule-delete-btn";
+    delBtn.type = "button";
+    delBtn.title = `Delete rule for ${entry.label}`;
+    delBtn.setAttribute("aria-label", `Delete rule for ${entry.label}`);
+    delBtn.textContent = "×";
+    delBtn.addEventListener("click", async () => {
+      const message = entry.kind === "channel"
+        ? { type: "YSC_DELETE_CHANNEL_RATE", channelKey: entry.key }
+        : { type: "YSC_DELETE_SITE_POLICY", host: entry.key };
+      const responded = await sendMessage(message);
+      if (responded) {
+        setStateFromResponse(responded);
+      } else {
+        const storageKey = entry.kind === "channel" ? STORAGE_KEYS.channelRates : STORAGE_KEYS.sitePolicies;
+        const map = { ...(entry.kind === "channel" ? channelRates : sitePolicies) };
+        delete map[entry.key];
+        saveLocal(storageKey, map);
+        state = {
+          ...state,
+          rules: {
+            ...state.rules,
+            [entry.kind === "channel" ? "channelRates" : "sitePolicies"]: map
+          }
+        };
+        lastRulesSig = "";
+        renderSavedRules();
+      }
+    });
+
+    row.append(info, pill, delBtn);
+    els.savedRulesList.append(row);
   }
 };
 
@@ -453,6 +640,20 @@ const renderState = () => {
   els.tabStatus.textContent = hasVideo ? (state.video.paused ? "Paused" : "Playing") : "Waiting";
   els.currentTime.textContent = formatTime(currentTime);
   els.duration.textContent = formatTime(duration);
+  if (els.timeRemaining) {
+    const remaining = Math.max(0, duration - currentTime);
+    els.timeRemaining.textContent = hasVideo && remaining > 0
+      ? `${formatTime(remaining / Math.max(0.25, rate))} left at ${formatRate(rate)}`
+      : "";
+  }
+  const loopState = state?.loopState || "off";
+  if (els.abLoopBtn) {
+    els.abLoopBtn.classList.toggle("is-active", loopState !== "off");
+    els.abLoopBtn.textContent = loopState === "a" ? "Set B" : (loopState === "active" ? "Loop On" : "A-B Loop");
+  }
+  [els.seekBackBtn, els.seekForwardBtn, els.toggleLastSpeedBtn, els.abLoopBtn].forEach((btn) => {
+    if (btn) btn.disabled = !canControl;
+  });
   els.videoProgress.style.width = `${progress}%`;
   els.infoSpeed.textContent = formatRate(rate);
   els.domainText.textContent = state?.tab?.domain || "-";
@@ -483,6 +684,7 @@ const renderState = () => {
   renderPresets();
   renderSettings();
   renderShortcuts();
+  renderSavedRules();
 
   const live = isLiveContentState();
   const tab = state?.tab || {};
@@ -491,6 +693,13 @@ const renderState = () => {
   els.siteDomainLabel.textContent = live ? (tab.domain || "-") : "-";
   els.sitePanelHint.textContent = live ? "Domain rules" : "Open a web tab";
 
+  if (els.siteDisableToggle) {
+    const siteDisabled = Boolean(tab.siteDisabled);
+    els.siteDisableToggle.disabled = !live;
+    els.siteDisableToggle.classList.toggle("is-disabled-site", siteDisabled);
+    els.siteDisableToggle.textContent = siteDisabled ? "Enable on this site" : "Disable on this site";
+  }
+
   els.siteNativeMode.value = !live
     ? "default"
     : (tab.siteNativeOverride === "override" || tab.siteNativeOverride === "sync"
@@ -498,10 +707,17 @@ const renderState = () => {
       : "default");
   els.siteNativeMode.disabled = !live;
 
-  els.accessModeSelect.value = tab.siteAccessMode === "whitelist" || tab.siteAccessMode === "blacklist"
-    ? tab.siteAccessMode
-    : "all";
-  els.accessListInput.value = Array.isArray(tab.siteAccessList) ? tab.siteAccessList.join("\n") : "";
+  // Why this exists:
+  // Polling refreshes state every 1s; skip overwriting form controls while the user
+  // is actively editing them so typed domains or dropdown choices are never wiped out.
+  if (document.activeElement !== els.accessModeSelect) {
+    els.accessModeSelect.value = tab.siteAccessMode === "whitelist" || tab.siteAccessMode === "blacklist"
+      ? tab.siteAccessMode
+      : "all";
+  }
+  if (document.activeElement !== els.accessListInput) {
+    els.accessListInput.value = Array.isArray(tab.siteAccessList) ? tab.siteAccessList.join("\n") : "";
+  }
 
   requestAnimationFrame(() => {
     els.speedReadout.classList.add("changed");
@@ -545,7 +761,16 @@ const setRate = async (rate) => {
 };
 
 const moveRate = async (direction) => {
-  setStateFromResponse(await sendMessage({ type: "YSC_MOVE_RATE", direction }));
+  const nextState = await sendMessage({ type: "YSC_MOVE_RATE", direction });
+  if (nextState) {
+    setStateFromResponse(nextState);
+    return;
+  }
+
+  const nextRate = clampRate((state?.rate || 1) + (direction * activeStep()));
+  state = { ...state, rate: nextRate, preferredRate: nextRate };
+  saveLocal(STORAGE_KEYS.rate, nextRate);
+  renderState();
 };
 
 const updateSetting = async (key, value) => {
@@ -667,6 +892,14 @@ const bootstrapFallbackState = async () => {
       widgetEnabled: values["youtubeSpeedController.widgetHidden"] !== true,
       keyboardEnabled: values["youtubeSpeedController.keyboardEnabled"] !== false,
       boostEnabled: values["youtubeSpeedController.boostEnabled"] !== false,
+      boostRate: clampRate(values["youtubeSpeedController.boostRate"] ?? 2, 0.25),
+      boostToggleMode: values["youtubeSpeedController.boostToggleMode"] === true,
+      speedStep: (globalThis.YSC_ALLOWED_STEPS || [0.05, 0.1, 0.25, 0.5]).includes(Number(values["youtubeSpeedController.speedStep"]))
+        ? Number(values["youtubeSpeedController.speedStep"])
+        : SPEED_STEP,
+      audioEnabled: values["youtubeSpeedController.audioEnabled"] === true,
+      preservesPitch: values["youtubeSpeedController.preservesPitch"] !== false,
+      showToolbarBadge: values["youtubeSpeedController.showToolbarBadge"] !== false,
       rememberPerChannel: values["youtubeSpeedController.rememberPerChannel"] === true,
       rememberGlobally: values["youtubeSpeedController.rememberGlobally"] !== false,
       rememberPerSite: values["youtubeSpeedController.rememberPerSite"] !== false,
@@ -699,6 +932,10 @@ const bootstrapFallbackState = async () => {
       siteAccessList: normalizeStoredAccessList(values["youtubeSpeedController.siteAccessList"]),
       accessBlockedReason: null,
       nativeControlsLikely: false
+    },
+    rules: {
+      channelRates: values["youtubeSpeedController.channelRates"] || {},
+      sitePolicies: values["youtubeSpeedController.sitePolicies"] || {}
     },
     analytics: {
       timeSavedSeconds: values["youtubeSpeedController.analytics"]?.timeSavedSeconds || 0,
@@ -763,14 +1000,273 @@ const stopPolling = () => {
   pollTimer = 0;
 };
 
+/**
+ * Returns the canonical friend-to-friend share message defined in constants.js.
+ *
+ * Why this exists:
+ * Keeps copy consistent across WhatsApp sharing, clipboard copy, and the preview box.
+ *
+ * @returns {string} Share message text with links.
+ */
+const buildShareMessage = () => globalThis.YSC_SHARE_MESSAGE || [
+  "Found a super useful browser extension — SpeedMint.",
+  "You can change the speed of any video on the internet (YouTube, Netflix, courses, anything) up to 10x using simple shortcuts like [ ] \\ and hold X for instant boost. Even works on YouTube hover previews!",
+  "",
+  "Website: https://speedmint.vercel.app/",
+  "Chrome: https://chromewebstore.google.com/detail/gjinmpjidodkbcgooeldokolkgejcfcp"
+].join("\n");
+
+/**
+ * Builds the WhatsApp share redirect URL with the pre-filled recommendation text.
+ *
+ * @param {string} message - Plain text message to pre-fill in WhatsApp.
+ * @returns {string} Encoded WhatsApp share URL.
+ */
+const buildWhatsAppShareUrl = (message = buildShareMessage()) => `https://wa.me/?text=${encodeURIComponent(message)}`;
+
+/**
+ * Toggles visibility of the inline share sheet in the popup header.
+ *
+ * @param {boolean} isOpen - Whether the share sheet should be visible.
+ */
+const setShareSheetOpen = (isOpen) => {
+  if (!els.shareSheet || !els.shareToggleBtn) {
+    return;
+  }
+
+  els.shareSheet.hidden = !isOpen;
+  els.shareToggleBtn.setAttribute("aria-expanded", String(isOpen));
+};
+
+/**
+ * Opens the WhatsApp share URL in a new browser tab.
+ * Uses chrome.tabs.create inside the extension popup so the URL always opens cleanly.
+ */
+const openWhatsAppShare = () => {
+  const url = buildWhatsAppShareUrl();
+
+  if (typeof chrome !== "undefined" && chrome.tabs && typeof chrome.tabs.create === "function") {
+    chrome.tabs.create({ url });
+    return;
+  }
+
+  window.open(url, "_blank", "noopener,noreferrer");
+};
+
+/**
+ * Copies the share message to the clipboard and briefly confirms on the button label.
+ */
+const copyShareMessage = async () => {
+  const message = buildShareMessage();
+
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(message);
+    } else {
+      throw new Error("Clipboard API unavailable");
+    }
+  } catch {
+    // Fallback for restricted contexts where navigator.clipboard is unavailable.
+    const textarea = document.createElement("textarea");
+    textarea.value = message;
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.select();
+    document.execCommand("copy");
+    textarea.remove();
+  }
+
+  if (els.copyShareBtn) {
+    const previousLabel = els.copyShareBtn.textContent;
+    els.copyShareBtn.textContent = "Copied!";
+    setTimeout(() => {
+      if (els.copyShareBtn) {
+        els.copyShareBtn.textContent = previousLabel || "Copy";
+      }
+    }, 1500);
+  }
+};
+
+/**
+ * Shows a short transient feedback line under the Insights tool buttons.
+ *
+ * @param {string} text - Feedback message to display.
+ */
+const showInsightsFeedback = (text) => {
+  if (!els.insightsFeedback) return;
+  els.insightsFeedback.textContent = text;
+  els.insightsFeedback.hidden = false;
+  setTimeout(() => {
+    if (els.insightsFeedback) {
+      els.insightsFeedback.hidden = true;
+    }
+  }, 2400);
+};
+
+/**
+ * Exports all SpeedMint settings, shortcuts, and rules as a downloadable JSON file.
+ */
+const exportSettingsJson = () => {
+  chrome.storage.local.get(null, (values) => {
+    const payload = {};
+    for (const [key, val] of Object.entries(values || {})) {
+      if (key.startsWith("youtubeSpeedController.")) {
+        payload[key] = val;
+      }
+    }
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "speedmint-settings.json";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    showInsightsFeedback("Exported settings to speedmint-settings.json");
+  });
+};
+
+/**
+ * Imports SpeedMint settings from a user-selected JSON backup file.
+ *
+ * @param {Event} event - File input change event.
+ */
+const importSettingsJson = async (event) => {
+  const file = event.target?.files?.[0];
+  if (!file) return;
+
+  try {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    const updates = {};
+    for (const [key, val] of Object.entries(parsed || {})) {
+      if (key.startsWith("youtubeSpeedController.")) {
+        updates[key] = val;
+      }
+    }
+    if (!Object.keys(updates).length) {
+      showInsightsFeedback("No SpeedMint settings found in file.");
+      return;
+    }
+    chrome.storage.local.set(updates, () => {
+      lastPresetsSig = "";
+      lastSettingsSig = "";
+      lastShortcutsSig = "";
+      lastRulesSig = "";
+      refreshState();
+      showInsightsFeedback("Imported settings successfully.");
+    });
+  } catch {
+    showInsightsFeedback("Invalid JSON backup file.");
+  } finally {
+    event.target.value = "";
+  }
+};
+
+// Sync "What's New" header with the active manifest version so it never goes stale.
+if (els.whatsNewTitle && typeof chrome !== "undefined" && chrome.runtime?.getManifest) {
+  const version = chrome.runtime.getManifest()?.version;
+  if (version) {
+    els.whatsNewTitle.textContent = `What's New in v${version}`;
+  }
+}
+
 els.enabledToggle.addEventListener("change", (event) => updateSetting("enabled", event.target.checked));
 els.startupSpeed.addEventListener("change", (event) => updateSetting("startupDefaultSpeed", Number(event.target.value)));
+if (els.speedStepSelect) {
+  els.speedStepSelect.addEventListener("change", (event) => updateSetting("speedStep", Number(event.target.value)));
+}
+if (els.boostRateSelect) {
+  els.boostRateSelect.addEventListener("change", (event) => updateSetting("boostRate", Number(event.target.value)));
+}
+if (els.seekBackBtn) {
+  els.seekBackBtn.addEventListener("click", async () => {
+    setStateFromResponse(await sendMessage({ type: "YSC_SEEK_BY", deltaSeconds: -5 }));
+  });
+}
+if (els.seekForwardBtn) {
+  els.seekForwardBtn.addEventListener("click", async () => {
+    setStateFromResponse(await sendMessage({ type: "YSC_SEEK_BY", deltaSeconds: 10 }));
+  });
+}
+if (els.toggleLastSpeedBtn) {
+  els.toggleLastSpeedBtn.addEventListener("click", async () => {
+    setStateFromResponse(await sendMessage({ type: "YSC_TOGGLE_LAST_SPEED" }));
+  });
+}
+if (els.abLoopBtn) {
+  els.abLoopBtn.addEventListener("click", async () => {
+    setStateFromResponse(await sendMessage({ type: "YSC_TOGGLE_AB_LOOP" }));
+  });
+}
+if (els.siteDisableToggle) {
+  els.siteDisableToggle.addEventListener("click", async () => {
+    const nextDisabled = !Boolean(state?.tab?.siteDisabled);
+    const responded = await sendMessage({ type: "YSC_SET_SITE_DISABLED", disabled: nextDisabled });
+    if (responded) {
+      setStateFromResponse(responded);
+    }
+  });
+}
+if (els.exportSettingsBtn) {
+  els.exportSettingsBtn.addEventListener("click", exportSettingsJson);
+}
+if (els.importSettingsBtn && els.importSettingsInput) {
+  els.importSettingsBtn.addEventListener("click", () => els.importSettingsInput.click());
+  els.importSettingsInput.addEventListener("change", importSettingsJson);
+}
+if (els.resetAnalyticsBtn) {
+  els.resetAnalyticsBtn.addEventListener("click", async () => {
+    const responded = await sendMessage({ type: "YSC_RESET_ANALYTICS" });
+    if (responded) {
+      setStateFromResponse(responded);
+    } else {
+      saveLocal(STORAGE_KEYS.analytics, {
+        dailyDate: "",
+        dailyUsageSeconds: 0,
+        timeSavedSeconds: 0,
+        speedUsageSeconds: {},
+        speedUsageByDate: {}
+      });
+      state = {
+        ...state,
+        analytics: {
+          timeSavedSeconds: 0,
+          dailyUsageSeconds: 0,
+          mostUsedSpeed: "1x",
+          sessionAverageSpeed: 1
+        }
+      };
+      renderState();
+    }
+    showInsightsFeedback("Usage stats reset.");
+  });
+}
 els.defaultNativeMode.addEventListener("change", (event) => updateSetting("defaultNativeMode", event.target.value));
 els.dismissReviewBtn.addEventListener("click", async () => {
   // Why this exists:
   // Saves reviewPromptDismissed = true to local storage to prevent showing the rating prompt card.
   await updateSetting("reviewPromptDismissed", true);
 });
+if (els.shareMessagePreview) {
+  els.shareMessagePreview.textContent = buildShareMessage();
+}
+if (els.shareToggleBtn) {
+  els.shareToggleBtn.addEventListener("click", () => {
+    setShareSheetOpen(Boolean(els.shareSheet?.hidden));
+  });
+}
+if (els.closeShareBtn) {
+  els.closeShareBtn.addEventListener("click", () => setShareSheetOpen(false));
+}
+if (els.shareWhatsappBtn) {
+  els.shareWhatsappBtn.addEventListener("click", openWhatsAppShare);
+}
+if (els.copyShareBtn) {
+  els.copyShareBtn.addEventListener("click", copyShareMessage);
+}
 els.siteNativeMode.addEventListener("change", async (event) => {
   const responded = await sendMessage({ type: "YSC_SET_SITE_NATIVE_MODE", mode: event.target.value });
 
@@ -795,6 +1291,11 @@ document.querySelectorAll("[data-theme-choice]").forEach((button) => {
   button.addEventListener("click", () => updateSetting("themeMode", button.dataset.themeChoice));
 });
 document.addEventListener("keydown", (event) => {
+  if (!recordingAction && event.code === "Escape" && els.shareSheet && !els.shareSheet.hidden) {
+    setShareSheetOpen(false);
+    return;
+  }
+
   if (!recordingAction) {
     return;
   }
