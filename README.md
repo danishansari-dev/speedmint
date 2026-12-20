@@ -4,13 +4,14 @@
 [![Mozilla Add-on](https://img.shields.io/badge/Firefox_Add--on-v0.3.4-orange.svg?logo=firefox-browser&logoColor=white)](https://addons.mozilla.org/en-US/firefox/addon/universal-video-speed-ctrl/)
 [![Product Hunt](https://img.shields.io/badge/Product_Hunt-SpeedMint-DA552F.svg?logo=producthunt&logoColor=white)](https://www.producthunt.com/products/speedmint-2)
 [![Website](https://img.shields.io/badge/Website-speedmint.vercel.app-ff315a.svg)](https://speedmint.vercel.app/)
+[![Cloudflare Pages](https://img.shields.io/badge/Cloudflare_Pages-speedmint.pages.dev-F38020.svg?logo=cloudflare&logoColor=white)](https://speedmint.pages.dev/)
 [![Medium](https://img.shields.io/badge/Medium-Launch_Story-000000.svg?logo=medium&logoColor=white)](https://danishansari-dev.medium.com/why-i-built-speedmint-a-fast-zero-clutter-video-speed-controller-0-25x-to-10x-654d63802383)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg?style=flat-square)](https://makeapullrequest.com)
 
 A modern, high-performance browser extension for fast, precise HTML5 video playback speed control on any website.
 
-**[Official Website & Interactive Demo](https://speedmint.vercel.app/)** · **[Features](https://speedmint.vercel.app/features)** · **[Shortcuts Guide](https://speedmint.vercel.app/how-it-works)** · **[FAQ](https://speedmint.vercel.app/faq)**
+**[Official Website & Interactive Demo](https://speedmint.vercel.app/)** · **[Cloudflare Mirror](https://speedmint.pages.dev/)** · **[Features](https://speedmint.vercel.app/features)** · **[Shortcuts Guide](https://speedmint.vercel.app/how-it-works)** · **[FAQ](https://speedmint.vercel.app/faq)**
 
 The extension injects a native-feeling floating speed widget, toolbar popup controls, keyboard shortcuts, per-site default rules, and calculates offline watch time saved analytics.
 
