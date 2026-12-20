@@ -44,6 +44,29 @@
   const FLOATING_EDGE_MARGIN = 10;
   const FLOATING_COLLISION_PAD = 8;
   const YOUTUBE_THUMBNAIL_WIDGET_EDGE_PX = 6;
+  const YOUTUBE_PREVIEW_SEEK_STEP_SECONDS = 5;
+  const YOUTUBE_PREVIEW_CONTAINER_SELECTOR = "ytd-video-preview, #inline-preview-player";
+  const YOUTUBE_PREVIEW_MUTE_BUTTON_SELECTORS = [
+    ".ytmMuteButtonButton",
+    ".ytp-mute-button",
+    "button[aria-label*='Unmute' i]",
+    "button[aria-label*='Mute' i]",
+    "button[aria-label*='Volume' i]",
+    "button[aria-label*='sound' i]",
+    "button[aria-label*='audio' i]",
+    "[role='button'][aria-label*='Unmute' i]",
+    "[role='button'][aria-label*='Mute' i]"
+  ];
+  const YOUTUBE_PREVIEW_CAPTIONS_BUTTON_SELECTORS = [
+    ".ytmClosedCaptioningButtonButton",
+    ".ytp-subtitles-button",
+    "button[aria-label*='Subtitles' i]",
+    "button[aria-label*='Closed captions' i]",
+    "button[aria-label*='Captions' i]",
+    "[role='button'][aria-label*='Subtitles' i]",
+    "[role='button'][aria-label*='Closed captions' i]",
+    "[role='button'][aria-label*='Captions' i]"
+  ];
   const ANALYTICS_RETENTION_DAYS = 90;
 
   const YOUTUBE_COMPACT_CONTAINER_SELECTOR = [
@@ -2764,11 +2787,13 @@
 
     /**
      * Evaluates target injection parents for the overlay toast.
-     * 
-     * @danishansari-dev - None
+     *
+     * @danishansari-dev overrideParent - Optional explicit host container for the toast.
      * @returns {Element} Node mount parent.
      */
-    getToastParent() {
+    getToastParent(overrideParent = null) {
+      if (overrideParent) return overrideParent;
+
       const player = globalThis.YSC_CONTROLLER?.getPlayer();
       if (player) return player;
 
@@ -2780,16 +2805,16 @@
 
     /**
      * Animates toast notifications.
-     * 
+     *
      * @danishansari-dev options - Notice properties.
      */
     showToast(options) {
-      const { label = "Speed", value, force = false } = options;
+      const { label = "Speed", value, force = false, parent: overrideParent = null } = options;
       if (globalThis.YSC_SETTINGS?.toastHidden && !force) {
         return;
       }
 
-      const parent = this.getToastParent();
+      const parent = this.getToastParent(overrideParent);
       if (!parent) return;
 
       this.ensureToast();
@@ -3014,15 +3039,315 @@
     }
 
     /**
+     * Resolves whether a screen point lies inside a DOMRect with optional padding.
+     *
+     * @danishansari-dev rect - Target bounding rectangle.
+     * @danishansari-dev x - Pointer clientX coordinate.
+     * @danishansari-dev y - Pointer clientY coordinate.
+     * @danishansari-dev pad - Expansion margin in pixels.
+     * @returns {boolean} True if point is inside the rect.
+     */
+    isPointInRect(rect, x, y, pad = 0) {
+      if (!rect || rect.width <= 0 || rect.height <= 0) return false;
+      return x >= rect.left - pad
+        && x <= rect.right + pad
+        && y >= rect.top - pad
+        && y <= rect.bottom + pad;
+    }
+
+    /**
+     * Finds the first visible and interactive control button inside a preview scope.
+     *
+     * Why this exists:
+     * YouTube's inline preview DOM can vary across experiments and keeps hidden
+     * placeholder buttons in the tree. Filtering by visibility ensures we only
+     * click the active native control button for the hovered card.
+     *
+     * @danishansari-dev scopes - Ordered container elements to search within.
+     * @danishansari-dev selectors - Ordered CSS selectors from most specific to fallback.
+     * @returns {HTMLElement|null} Matched visible control button or null.
+     */
+    findVisiblePreviewControl(scopes, selectors) {
+      for (const scope of scopes) {
+        if (!scope?.querySelectorAll) continue;
+        for (const selector of selectors) {
+          const candidates = scope.querySelectorAll(selector);
+          for (const el of candidates) {
+            if (!(el instanceof HTMLElement)) continue;
+            if (el.disabled || el.getAttribute("aria-disabled") === "true") continue;
+            const style = window.getComputedStyle(el);
+            if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) {
+              continue;
+            }
+            const rect = el.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) {
+              return el;
+            }
+          }
+        }
+      }
+      return null;
+    }
+
+    /**
+     * Resolves the currently hovered YouTube home/feed inline preview player.
+     *
+     * Why this exists:
+     * YouTube does not wire ArrowLeft/ArrowRight, M, or C shortcuts to inline
+     * hover previews on the home feed. This guard ensures those shortcuts only
+     * target an actively hovered inline preview video and never interfere with
+     * the main watch/shorts player or page scrolling when not hovering a card.
+     *
+     * @danishansari-dev - None
+     * @returns {{video: HTMLVideoElement, container: Element, player: Element|null}|null} Active preview context.
+     */
+    getHoveredYouTubePreview() {
+      if (!isYouTubeHost() || document.fullscreenElement) {
+        return null;
+      }
+
+      const observer = this.controller.observer;
+      const widgetUI = globalThis.YSC_WIDGET;
+      const pointerX = observer?.lastPointerClientX ?? -1;
+      const pointerY = observer?.lastPointerClientY ?? -1;
+
+      const buildPreviewContext = (video) => {
+        if (!video || !observer?.isVideoUsable(video)) return null;
+        const player = video.closest(".html5-video-player");
+        if (player && widgetUI?.isYouTubeWatchPlayer?.(player)) {
+          return null;
+        }
+        const previewContainer = video.closest(YOUTUBE_PREVIEW_CONTAINER_SELECTOR);
+        const rect = video.getBoundingClientRect();
+        const isCompact = Boolean(
+          previewContainer || widgetUI?.isYouTubeCompactPreview?.(video, rect, false)
+        );
+        if (!isCompact) return null;
+
+        const container = previewContainer || player || video.parentElement || video;
+        const containerRect = container.getBoundingClientRect?.();
+        const isHovered = Boolean(
+          this.isPointInRect(rect, pointerX, pointerY, FLOATING_HOVER_EXPAND_PX)
+          || this.isPointInRect(containerRect, pointerX, pointerY, FLOATING_HOVER_EXPAND_PX)
+          || container.matches?.(":hover")
+          || player?.matches?.(":hover")
+        );
+        if (!isHovered) return null;
+
+        return { video, container, player };
+      };
+
+      const pointerContext = buildPreviewContext(observer?.lastPointerVideo);
+      if (pointerContext) {
+        return pointerContext;
+      }
+
+      // Fallback: YouTube mounts ytd-video-preview asynchronously after hover,
+      // so the video can begin playing before the next pointermove event fires.
+      const previewVideos = document.querySelectorAll(
+        `${YOUTUBE_PREVIEW_CONTAINER_SELECTOR} video`
+      );
+      for (const video of previewVideos) {
+        const context = buildPreviewContext(video);
+        if (context) {
+          return context;
+        }
+      }
+
+      return null;
+    }
+
+    /**
+     * Collects DOM scopes that may contain YouTube inline preview buttons.
+     *
+     * @danishansari-dev preview - Resolved inline preview context.
+     * @returns {Element[]} Unique list of search root elements.
+     */
+    getPreviewControlScopes(preview) {
+      const scopes = [];
+      const addScope = (el) => {
+        if (el && !scopes.includes(el)) {
+          scopes.push(el);
+        }
+      };
+      addScope(preview.container);
+      addScope(preview.player);
+      addScope(preview.video.closest("ytd-video-preview"));
+      addScope(preview.video.closest(YOUTUBE_COMPACT_CONTAINER_SELECTOR));
+      return scopes;
+    }
+
+    /**
+     * Seeks an inline YouTube preview video forward or backward.
+     *
+     * @danishansari-dev preview - Active inline preview context.
+     * @danishansari-dev deltaSeconds - Offset in seconds (positive or negative).
+     */
+    seekYouTubePreview(preview, deltaSeconds) {
+      const { video, player, container } = preview;
+      const current = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+      const hasDuration = Number.isFinite(video.duration) && video.duration > 0;
+      const target = hasDuration
+        ? Math.min(video.duration, Math.max(0, current + deltaSeconds))
+        : Math.max(0, current + deltaSeconds);
+
+      try {
+        video.currentTime = target;
+      } catch {
+        return;
+      }
+
+      const sign = deltaSeconds > 0 ? "+" : "";
+      globalThis.YSC_TOAST?.showToast({
+        label: "Preview",
+        value: `${sign}${deltaSeconds}s`,
+        parent: player || container
+      });
+    }
+
+    /**
+     * Toggles mute/unmute on an inline YouTube preview.
+     *
+     * Why this exists:
+     * Clicking YouTube's native mute button keeps its speaker icon and internal
+     * audio state synchronized. We fall back to mutating video.muted directly
+     * if the button is absent in a YouTube UI experiment.
+     *
+     * @danishansari-dev preview - Active inline preview context.
+     */
+    toggleYouTubePreviewMute(preview) {
+      const { video, player, container } = preview;
+      const scopes = this.getPreviewControlScopes(preview);
+      const muteButton = this.findVisiblePreviewControl(scopes, YOUTUBE_PREVIEW_MUTE_BUTTON_SELECTORS);
+      const wasMuted = Boolean(video.muted);
+
+      let nextMuted;
+      if (muteButton) {
+        muteButton.click();
+        // YouTube may update video.muted asynchronously after button click.
+        nextMuted = video.muted !== wasMuted ? Boolean(video.muted) : !wasMuted;
+      } else {
+        video.muted = !wasMuted;
+        nextMuted = Boolean(video.muted);
+      }
+
+      globalThis.YSC_TOAST?.showToast({
+        label: "Audio",
+        value: nextMuted ? "Muted" : "Unmuted",
+        parent: player || container
+      });
+    }
+
+    /**
+     * Toggles captions (CC) on an inline YouTube preview via its native button.
+     *
+     * @danishansari-dev preview - Active inline preview context.
+     */
+    toggleYouTubePreviewCaptions(preview) {
+      const { player, container } = preview;
+      const scopes = this.getPreviewControlScopes(preview);
+      const ccButton = this.findVisiblePreviewControl(scopes, YOUTUBE_PREVIEW_CAPTIONS_BUTTON_SELECTORS);
+
+      if (!ccButton) {
+        globalThis.YSC_TOAST?.showToast({
+          label: "Captions",
+          value: "N/A",
+          parent: player || container
+        });
+        return;
+      }
+
+      const wasPressed = ccButton.getAttribute("aria-pressed");
+      ccButton.click();
+      const nowPressed = ccButton.getAttribute("aria-pressed");
+      let value = "Toggled";
+      if (nowPressed === "true" || nowPressed === "false") {
+        // Handle synchronous aria-pressed update; otherwise invert prior state.
+        const isOn = nowPressed !== wasPressed ? nowPressed === "true" : wasPressed !== "true";
+        value = isOn ? "On" : "Off";
+      }
+
+      globalThis.YSC_TOAST?.showToast({
+        label: "Captions",
+        value,
+        parent: player || container
+      });
+    }
+
+    /**
+     * Routes keyboard shortcuts for hovered YouTube home/feed inline previews.
+     *
+     * @danishansari-dev event - KeyboardEvent.
+     * @returns {boolean} True when the event was handled and consumed.
+     */
+    handleYouTubePreviewShortcut(event) {
+      if (
+        !isYouTubeHost()
+        || event.isComposing
+        || event.ctrlKey
+        || event.altKey
+        || event.metaKey
+        || event.shiftKey
+      ) {
+        return false;
+      }
+
+      const isSeekRight = event.code === "ArrowRight";
+      const isSeekLeft = event.code === "ArrowLeft";
+      const isMute = event.code === "KeyM";
+      const isCaptions = event.code === "KeyC";
+
+      if (!isSeekRight && !isSeekLeft && !isMute && !isCaptions) {
+        return false;
+      }
+
+      const preview = this.getHoveredYouTubePreview();
+      if (!preview) {
+        return false;
+      }
+
+      this.consumeEvent(event);
+
+      if (isSeekRight) {
+        this.seekYouTubePreview(preview, YOUTUBE_PREVIEW_SEEK_STEP_SECONDS);
+        return true;
+      }
+      if (isSeekLeft) {
+        this.seekYouTubePreview(preview, -YOUTUBE_PREVIEW_SEEK_STEP_SECONDS);
+        return true;
+      }
+      if (event.repeat) {
+        return true;
+      }
+      if (isMute) {
+        this.toggleYouTubePreviewMute(preview);
+        return true;
+      }
+      if (isCaptions) {
+        this.toggleYouTubePreviewCaptions(preview);
+        return true;
+      }
+      return false;
+    }
+
+    /**
      * Core keydown router interface.
      * 
      * @danishansari-dev event - KeyboardEvent.
      */
     handleKeyDown(event) {
-      if (!this.settings.enabled || !this.settings.keyboardEnabled || this.isTypingContext(event) || !this.controller.hasActiveVideoPlayer()) {
+      if (!this.settings.enabled || !this.settings.keyboardEnabled || this.isTypingContext(event)) {
         return;
       }
       if (!this.settings.isExtensionControllingPage()) {
+        return;
+      }
+
+      if (this.handleYouTubePreviewShortcut(event)) {
+        return;
+      }
+
+      if (!this.controller.hasActiveVideoPlayer()) {
         return;
       }
 
