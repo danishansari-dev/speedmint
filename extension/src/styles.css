@@ -138,6 +138,23 @@ body > .ysc-speed-toast-visible {
   transform: translate(-50%, -50%) scale(1);
 }
 
+/* Why this exists: YouTube home inline previews are much smaller than the main
+   watch player, so compact toast sizing keeps seek/mute/caption feedback crisp
+   without crowding or clipping the thumbnail card. */
+#inline-preview-player .ysc-speed-toast,
+ytd-video-preview .ysc-speed-toast {
+  border-radius: 12px;
+  min-height: 54px;
+  min-width: 96px;
+  padding: 8px 14px;
+}
+
+#inline-preview-player .ysc-speed-toast-rate,
+ytd-video-preview .ysc-speed-toast-rate {
+  font-size: 18px;
+  white-space: nowrap;
+}
+
 .ysc-speed-toast-label {
   color: rgba(255, 255, 255, 0.64);
   font-size: 10px;
